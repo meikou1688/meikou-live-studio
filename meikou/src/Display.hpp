@@ -24,7 +24,8 @@ public:
 	QRectF CurrentView() const { return ViewRect(); }
 	bool IsPreview() const { return mode_ == Mode::Preview; }
 
-	enum class Mode { Program, Preview };
+	// Projector：全螢幕／獨立視窗的播出畫面，沒有邊框、不能操作（給現場大螢幕、第二螢幕）
+	enum class Mode { Program, Preview, Projector };
 
 	Display(Engine &engine, Mode mode, QWidget *parent = nullptr);
 	~Display() override;

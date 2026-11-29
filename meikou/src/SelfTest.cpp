@@ -12,6 +12,7 @@
 #include "AudioEffects.hpp"
 #include "VideoEffects.hpp"
 #include "VideoEffectsDialog.hpp"
+#include "Projector.hpp"
 #include "Engine.hpp"
 #include "GraphicSource.hpp"
 #include "GraphicsRender.hpp"
@@ -31,6 +32,8 @@
 #include <QFontDatabase>
 #include <QHostAddress>
 #include <QGroupBox>
+#include <QScreen>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QSpinBox>
 #include <QLabel>
@@ -792,17 +795,28 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				fx::Set(src, k, on, st);
 				obs_data_release(st);
 			};
+			// 雲端 Mac 沒有顯示卡、畫面很慢：效果套上後最多等 8 秒才看得到
+			auto waitFx = [&](int r, int g, int b, int tol) {
+				QColor c;
+				waitFor([&] {
+					c = grab.Average(800, 400, 1100, 600);
+					return Near(c, r, g, b, tol);
+				}, 8000);
+				return c;
+			};
 			setV(fx::Video::ChromaKey, true, [](obs_data_t *st) { obs_data_set_string(st, "key_color_type", "green"); });
-			const QColor ck = waitColor(800, 400, 1100, 600, 0, 0, 0, 40);
+			const QColor ck = waitFx(0, 0, 0, 40);
 			rep.Check(QStringLiteral("綠幕去背：綠色變透明（露出底下的黑色）"), Near(ck, 0, 0, 0, 40), Rgb(ck));
 			setV(fx::Video::ChromaKey, false, nullptr);
+			waitFx(0, 255, 0, 60); // 等去背真的拿掉，畫面回到綠色
 
 			setV(fx::Video::Color, true, [](obs_data_t *st) { obs_data_set_double(st, "saturation", -1.0); });
 			QColor gray;
 			waitFor([&] {
 				gray = grab.Average(800, 400, 1100, 600);
-				return std::abs(gray.red() - gray.green()) < 30 && std::abs(gray.green() - gray.blue()) < 30;
-			}, 3000);
+				return std::abs(gray.red() - gray.green()) < 30 && std::abs(gray.green() - gray.blue()) < 30 &&
+				       gray.green() > 40;
+			}, 8000);
 			rep.Check(QStringLiteral("色彩校正：飽和度 −1 變成灰階"),
 				  std::abs(gray.red() - gray.green()) < 30 && std::abs(gray.green() - gray.blue()) < 30 && gray.green() > 40,
 				  Rgb(gray));
@@ -819,9 +833,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 					obs_data_set_string(st, "image_path", invert.c_str());
 					obs_data_set_double(st, "clut_amount", 1.0);
 				});
-				const QColor inv = waitColor(800, 400, 1100, 600, 255, 0, 255, 70);
+				const QColor inv = waitFx(255, 0, 255, 70);
 				rep.Check(QStringLiteral("LUT 套色（反相）：綠色變洋紅色"), Near(inv, 255, 0, 255, 70), Rgb(inv));
 				setV(fx::Video::Lut, false, nullptr);
+				waitFx(0, 255, 0, 60);
 			}
 
 			setV(fx::Video::Crop, true, [](obs_data_t *st) {
@@ -835,7 +850,7 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 
 			setV(fx::Video::Sharpen, true, [](obs_data_t *st) { obs_data_set_double(st, "sharpness", 0.3); });
 			setV(fx::Video::Delay, true, [](obs_data_t *st) { obs_data_set_int(st, "delay_ms", 200); });
-			const QColor sd = waitColor(800, 400, 1100, 600, 0, 255, 0, 70);
+			const QColor sd = waitFx(0, 255, 0, 70);
 			rep.Check(QStringLiteral("銳化與畫面延遲：畫面正常、不當機"), Near(sd, 0, 255, 0, 70), Rgb(sd));
 
 			// 全部開啟時處理順序固定：裁切 → 去背 → 色彩 → LUT → 銳化 → 延遲
@@ -853,7 +868,7 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			rep.Check(QStringLiteral("畫面效果的順序固定（裁切→去背→色彩→LUT→銳化→延遲）"), order == expect);
 			for (fx::Video k : fx::kAllVideo)
 				fx::Set(src, k, false);
-			const QColor back = waitColor(800, 400, 1100, 600, 0, 255, 0, 60);
+			const QColor back = waitFx(0, 255, 0, 60);
 			rep.Check(QStringLiteral("畫面效果全部關閉：恢復原本畫面"), Near(back, 0, 255, 0), Rgb(back));
 
 			// 存檔與讀回：畫面效果寫進專案
@@ -921,6 +936,45 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	const auto encoders = engine.VideoEncoders();
 	if (!encoders.empty() && encoders.front().id != "obs_x264")
 		record(encoders.front().id, QString::fromUtf8(encoders.front().name.c_str()), true); // 雲端測試機沒有顯示卡，只當參考
+
+	// ------------------------------------------------ 精彩重播
+	rep.Section(QStringLiteral("精彩重播"));
+	{
+		EncodeConfig rcfg;
+		rcfg.encoderId = "obs_x264";
+		rcfg.videoKbps = 4000;
+		std::mutex rpMutex;
+		std::string savedPath;
+		engine.onReplaySaved = [&](const std::string &p) {
+			std::lock_guard<std::mutex> lock(rpMutex);
+			savedPath = p;
+		};
+		std::string re;
+		const bool rok = engine.StartReplayBuffer(rcfg, 10, configDir.toUtf8().toStdString(), re);
+		rep.Check(QStringLiteral("開啟精彩重播（保留最近 10 秒）"), rok && engine.ReplayBufferActive(), QString::fromStdString(re));
+		if (rok) {
+			std::string ferr;
+			rep.Check(QStringLiteral("精彩重播開啟時不能換幀率（會提示）"), !engine.ResetVideo(30, 1, ferr) && !ferr.empty(),
+				  QString::fromStdString(ferr));
+			pump(5000);
+			engine.SaveReplay();
+			const bool saved = waitFor([&] {
+				std::lock_guard<std::mutex> lock(rpMutex);
+				return !savedPath.empty();
+			}, 20000);
+			std::string path;
+			{
+				std::lock_guard<std::mutex> lock(rpMutex);
+				path = savedPath;
+			}
+			const qint64 size = QFileInfo(QString::fromStdString(path)).size();
+			rep.Check(QStringLiteral("存下精彩重播：寫出影片檔"), saved && size > 100 * 1024,
+				  QStringLiteral("%1（%2 KB）").arg(QFileInfo(QString::fromStdString(path)).fileName()).arg(size / 1024));
+			engine.StopReplayBuffer();
+			rep.Check(QStringLiteral("關閉精彩重播"), !engine.ReplayBufferActive());
+		}
+		engine.onReplaySaved = nullptr;
+	}
 
 	// ------------------------------------------------ 推流
 	rep.Section(QStringLiteral("推流"));
@@ -1003,10 +1057,14 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			const uint32_t delay = dok && engine.Targets()[0].output ? obs_output_get_active_delay(engine.Targets()[0].output) : 0;
 			// 有延遲時，要等延遲時間過了才真正連線送出（libobs 那時才發出 started）
 			const bool dStarted = dok && waitFor([&] { return eventSeen(0, "started"); }, 20000);
+			const uint64_t t0 = os_gettime_ns();
 			const bool flowing = dStarted && waitFor([&] {
 				engine.QueryStats();
 				return engine.Targets()[0].frames > 30;
 			}, 30000);
+			const double secs = (os_gettime_ns() - t0) / 1e9;
+			blog(LOG_INFO, "[selftest] delayed stream: %d frames in %.1f s, %llu bytes", engine.Targets()[0].frames, secs,
+			     (unsigned long long)(engine.Targets()[0].output ? obs_output_get_total_bytes(engine.Targets()[0].output) : 0));
 			rep.Check(QStringLiteral("推流延遲 2 秒：設定生效、資料照樣送出"), dok && delay == 2 && flowing,
 				  QStringLiteral("延遲 %1 秒，%2，已送出 %3 幀%4").arg(delay)
 					  .arg(dStarted ? QStringLiteral("已連線") : QStringLiteral("沒有連線"))
@@ -1705,6 +1763,71 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				pump(100);
 			} else {
 				rep.Check(QStringLiteral("快捷鍵（找不到可以放到預覽的場景）"), false, QString(), true);
+			}
+		}
+
+		// ------------------------------------------------ 畫面輸出（獨立視窗／全螢幕）
+		rep.Section(QStringLiteral("畫面輸出"));
+		{
+			window->OpenProjector(nullptr);
+			pump(500);
+			ProjectorWindow *pw = nullptr;
+			for (QWidget *tw : QApplication::topLevelWidgets())
+				if (tw->objectName() == QLatin1String("projector") && tw->isVisible())
+					pw = qobject_cast<ProjectorWindow *>(tw);
+			rep.Check(QStringLiteral("播出畫面獨立視窗"), pw && window->ProjectorCount() == 1);
+			if (pw)
+				pw->grab().save(QDir(shotsDir).filePath(QStringLiteral("projector.png")));
+			window->OpenProjector(QGuiApplication::primaryScreen());
+			pump(800);
+			int fulls = 0;
+			for (QWidget *tw : QApplication::topLevelWidgets())
+				if (tw->objectName() == QLatin1String("projector") && tw->isVisible() && tw->isFullScreen())
+					fulls++;
+			rep.Check(QStringLiteral("播出畫面全螢幕到螢幕"), fulls == 1 && window->ProjectorCount() == 2,
+				  QStringLiteral("全螢幕 %1 個").arg(fulls), true); // 雲端測試機的虛擬螢幕不一定支援全螢幕
+			window->OpenProjector(QGuiApplication::primaryScreen()); // 同一個螢幕不會重複開
+			pump(200);
+			rep.Check(QStringLiteral("同一個螢幕只開一個全螢幕輸出"), window->ProjectorCount() == 2);
+			window->CloseProjectors();
+			pump(500);
+			int left = 0;
+			for (QWidget *tw : QApplication::topLevelWidgets())
+				if (tw->objectName() == QLatin1String("projector") && tw->isVisible())
+					left++;
+			rep.Check(QStringLiteral("關閉所有畫面輸出"), left == 0 && window->ProjectorCount() == 0);
+		}
+
+		// ------------------------------------------------ 精彩重播：存好放到預覽
+		rep.Section(QStringLiteral("精彩重播"));
+		{
+			EncodeConfig rcfg;
+			rcfg.encoderId = "obs_x264";
+			std::string re;
+			if (engine.StartReplayBuffer(rcfg, 10, configDir.toUtf8().toStdString(), re)) {
+				pump(4000);
+				engine.SaveReplay();
+				const bool got = waitFor([&] { return !window->LastReplayPath().isEmpty(); }, 20000);
+				pump(500);
+				Input *rs = nullptr;
+				for (Input *sc : engine.Scenes())
+					if (sc->name == "精彩重播")
+						rs = sc;
+				rep.Check(QStringLiteral("存好後放到預覽（「精彩重播」場景）"), got && rs && engine.Preview() == rs,
+					  QFileInfo(window->LastReplayPath()).fileName());
+				engine.StopReplayBuffer();
+				if (rs) {
+					std::vector<std::string> mediaUids;
+					for (const auto &l : engine.SceneLayers(rs))
+						if (!l.isOverlay)
+							mediaUids.push_back(l.uid);
+					engine.RemoveInput(rs->uid);
+					for (const auto &u : mediaUids)
+						engine.RemoveInput(u);
+				}
+				pump(300);
+			} else {
+				rep.Check(QStringLiteral("存好後放到預覽（「精彩重播」場景）"), false, QString::fromStdString(re));
 			}
 		}
 

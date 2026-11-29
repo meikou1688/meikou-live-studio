@@ -210,6 +210,14 @@ public:
 	void StopRecording();
 	bool Recording() const;
 
+	// ---------- 精彩重播（保留最近 N 秒，按一下存成檔案） ----------
+	bool StartReplayBuffer(const EncodeConfig &cfg, int seconds, const std::string &directory, std::string &error);
+	void StopReplayBuffer();
+	bool ReplayBufferActive() const;
+	bool SaveReplay();               // 存檔是非同步的，存好會呼叫 onReplaySaved
+	std::string LastReplayPath() const;
+	std::function<void(const std::string &path)> onReplaySaved; // 在 libobs 的執行緒呼叫
+
 	// ---------- NDI 輸出（把播出畫面送到區網） ----------
 	bool StartNdiOutput(const std::string &name, std::string &error);
 	void StopNdiOutput();
@@ -271,6 +279,9 @@ private:
 	obs_encoder_t *opusEncoder_ = nullptr; // WebRTC（WHIP）用
 	obs_output_t *recordOutput_ = nullptr;
 	obs_output_t *ndiOutput_ = nullptr;
+	obs_output_t *replayOutput_ = nullptr;
+	int replaySeconds_ = 20;
+	static void OnReplaySaved(void *param, calldata_t *cd);
 	std::string ndiName_;
 	std::atomic<bool> recordRunning_{false};
 	uint64_t recordStopRequestNs_ = 0;

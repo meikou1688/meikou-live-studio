@@ -284,7 +284,7 @@ bool Engine::Startup(const std::string &configDir, int fpsNum, int fpsDen, std::
 bool Engine::ResetVideo(int fpsNum, int fpsDen, std::string &error)
 {
 	if (OutputsActive()) {
-		error = "推流或錄影中不能變更幀率";
+		error = "推流、錄影或精彩重播開啟時不能變更幀率";
 		return false;
 	}
 	// NDI 輸出開著時先暫停，換好幀率再自動接上
@@ -336,6 +336,7 @@ void Engine::Shutdown()
 		return;
 
 	StopNdiOutputNow();
+	StopReplayBuffer();
 	for (auto &t : targets_) {
 		if (t.output && obs_output_active(t.output))
 			obs_output_force_stop(t.output);
@@ -491,7 +492,7 @@ uint64_t Engine::NdiOutputFrameCount() const
 bool Engine::OutputsActive() const
 {
 	// 連線中、重新連線中也算使用中，這時候絕對不能釋放輸出與編碼器
-	return Streaming() || Recording();
+	return Streaming() || Recording() || ReplayBufferActive();
 }
 
 void Engine::Tick()
@@ -1827,6 +1828,99 @@ void Engine::StopRecording()
 bool Engine::Recording() const
 {
 	return recordOutput_ && (recordRunning_ || obs_output_active(recordOutput_));
+}
+
+// ---------------------------------------------------------------- 精彩重播
+// libobs 的 replay_buffer：一直把最近 N 秒的編碼資料留在記憶體，按「存下」才寫成檔案。
+// 跟推流、錄影共用同一份編碼，不會多花編碼的資源。
+bool Engine::StartReplayBuffer(const EncodeConfig &cfg, int seconds, const std::string &directory, std::string &error)
+{
+	if (ReplayBufferActive())
+		return true;
+	if (!EnsureEncoders(cfg, error))
+		return false;
+	if (replayOutput_) {
+		obs_output_release(replayOutput_);
+		replayOutput_ = nullptr;
+	}
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "directory", directory.c_str());
+	obs_data_set_string(s, "format", "精彩重播 %CCYY-%MM-%DD %hh-%mm-%ss");
+	obs_data_set_string(s, "extension", "mkv");
+	obs_data_set_int(s, "max_time_sec", std::clamp(seconds, 5, 600));
+	obs_data_set_int(s, "max_size_mb", 2048);
+	replayOutput_ = obs_output_create("replay_buffer", "meikou_replay", s, nullptr);
+	obs_data_release(s);
+	if (!replayOutput_) {
+		error = "無法建立精彩重播";
+		return false;
+	}
+	obs_output_set_video_encoder(replayOutput_, videoEncoder_);
+	obs_output_set_audio_encoder(replayOutput_, audioEncoder_, 0);
+	signal_handler_connect(obs_output_get_signal_handler(replayOutput_), "saved", OnReplaySaved, this);
+	if (!obs_output_start(replayOutput_)) {
+		const char *le = obs_output_get_last_error(replayOutput_);
+		error = std::string("精彩重播無法開始") + (le && *le ? std::string("：") + le : "");
+		signal_handler_disconnect(obs_output_get_signal_handler(replayOutput_), "saved", OnReplaySaved, this);
+		obs_output_release(replayOutput_);
+		replayOutput_ = nullptr;
+		return false;
+	}
+	replaySeconds_ = std::clamp(seconds, 5, 600);
+	blog(LOG_INFO, "Replay buffer started: %d s in %s", replaySeconds_, directory.c_str());
+	return true;
+}
+
+void Engine::StopReplayBuffer()
+{
+	if (!replayOutput_)
+		return;
+	if (obs_output_active(replayOutput_)) {
+		obs_output_stop(replayOutput_);
+		for (int i = 0; i < 300 && obs_output_active(replayOutput_); i++)
+			os_sleep_ms(10);
+		if (obs_output_active(replayOutput_))
+			obs_output_force_stop(replayOutput_);
+	}
+	signal_handler_disconnect(obs_output_get_signal_handler(replayOutput_), "saved", OnReplaySaved, this);
+	obs_output_release(replayOutput_);
+	replayOutput_ = nullptr;
+}
+
+bool Engine::ReplayBufferActive() const
+{
+	return replayOutput_ && obs_output_active(replayOutput_);
+}
+
+bool Engine::SaveReplay()
+{
+	if (!ReplayBufferActive())
+		return false;
+	calldata_t cd = {};
+	proc_handler_call(obs_output_get_proc_handler(replayOutput_), "save", &cd);
+	calldata_free(&cd);
+	return true;
+}
+
+std::string Engine::LastReplayPath() const
+{
+	if (!replayOutput_)
+		return std::string();
+	calldata_t cd = {};
+	proc_handler_call(obs_output_get_proc_handler(replayOutput_), "get_last_replay", &cd);
+	const char *p = calldata_string(&cd, "path");
+	std::string out = p ? p : "";
+	calldata_free(&cd);
+	return out;
+}
+
+void Engine::OnReplaySaved(void *param, calldata_t *)
+{
+	auto *self = static_cast<Engine *>(param);
+	const std::string path = self->LastReplayPath();
+	blog(LOG_INFO, "Replay saved: %s", path.c_str());
+	if (self->onReplaySaved)
+		self->onReplaySaved(path);
 }
 
 Stats Engine::QueryStats()

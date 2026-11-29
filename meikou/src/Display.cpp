@@ -161,6 +161,10 @@ int Display::HitHandle(float x, float y) const
 
 void Display::mousePressEvent(QMouseEvent *event)
 {
+	if (mode_ == Mode::Projector) {
+		event->ignore(); // 交給外框（雙擊切換全螢幕、右鍵選單）
+		return;
+	}
 	if (mode_ != Mode::Preview)
 		return;
 	float x, y;
@@ -336,13 +340,13 @@ void Display::Draw(void *param, uint32_t cx, uint32_t cy)
 	gs_projection_push();
 	gs_ortho(left, left + (float)cx / scale, top, top + (float)cy / scale, -100.0f, 100.0f);
 	gs_set_viewport(0, 0, (int)cx, (int)cy);
-	if (self->mode_ == Mode::Program)
+	if (self->mode_ != Mode::Preview)
 		obs_render_main_texture();
 	else
 		self->engine_.RenderPreview(10.0f / scale); // 控制點約 10 個實際像素
 
-	// 蒂芬尼藍邊框：標出 1920×1080 畫面邊界，只畫在監看視窗上，不會進到輸出
-	{
+	// 蒂芬尼藍邊框：標出 1920×1080 畫面邊界，只畫在監看視窗上，不會進到輸出（全螢幕輸出不畫）
+	if (self->mode_ != Mode::Projector) {
 		const float t = 2.0f / scale; // 約 2 個實際像素
 		const float W = (float)ovi.base_width, H = (float)ovi.base_height;
 		gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);

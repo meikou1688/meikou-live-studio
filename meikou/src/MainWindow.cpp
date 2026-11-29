@@ -2,6 +2,7 @@
 #include "FlowLayout.hpp"
 #include "MediaControl.hpp"
 #include "NdiRuntime.hpp"
+#include "Projector.hpp"
 #include "VideoEffects.hpp"
 #include "VideoEffectsDialog.hpp"
 #include "NdiSource.hpp"
@@ -48,6 +49,9 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QShortcut>
+#include <QWindow>
+#include <QScreen>
+#include <QGuiApplication>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QSplitterHandle>
@@ -406,6 +410,36 @@ QWidget *MainWindow::BuildTopBar()
 		bottomSplit_->setSizes({800, 800});
 	});
 	layoutBtn_->setMenu(layoutMenu);
+	// 畫面輸出：播出畫面全螢幕到其他螢幕（現場大螢幕），或開成獨立視窗
+	auto *outBtn = new QPushButton(QStringLiteral("畫面輸出"));
+	outBtn->setObjectName(QStringLiteral("flat"));
+	outBtn->setToolTip(QStringLiteral("把播出畫面全螢幕送到其他螢幕或投影機，或開成獨立視窗"));
+	auto *outMenu = new QMenu(outBtn);
+	connect(outMenu, &QMenu::aboutToShow, this, [this, outMenu] {
+		outMenu->clear();
+		outMenu->addSection(QStringLiteral("播出畫面全螢幕"));
+		const auto screens = QGuiApplication::screens();
+		for (int i = 0; i < screens.size(); i++) {
+			QScreen *sc = screens[i];
+			const QRect g = sc->geometry();
+			const bool here = windowHandle() && windowHandle()->screen() == sc;
+			QAction *a = outMenu->addAction(QStringLiteral("螢幕 %1：%2（%3×%4）%5")
+								.arg(i + 1)
+								.arg(sc->name())
+								.arg((int)(g.width() * sc->devicePixelRatio()))
+								.arg((int)(g.height() * sc->devicePixelRatio()))
+								.arg(here ? QStringLiteral("　← 導播視窗所在") : QString()));
+			connect(a, &QAction::triggered, this, [this, sc] { OpenProjector(sc); });
+		}
+		outMenu->addSeparator();
+		outMenu->addAction(QStringLiteral("播出畫面獨立視窗"), this, [this] { OpenProjector(nullptr); });
+		QAction *closeAll = outMenu->addAction(QStringLiteral("關閉所有畫面輸出（%1）").arg(ProjectorCount()),
+						       this, [this] { CloseProjectors(); });
+		closeAll->setEnabled(ProjectorCount() > 0);
+	});
+	outBtn->setMenu(outMenu);
+	h->addWidget(outBtn);
+
 	phoneBtn_ = new QPushButton(QStringLiteral("手機攝影機"));
 	phoneBtn_->setObjectName(QStringLiteral("flat"));
 	phoneBtn_->setToolTip(QStringLiteral("用 Meikou Live Mobile 當無線攝影機：QR Code、連線狀態、Tally、外網連線"));
@@ -882,8 +916,154 @@ QWidget *MainWindow::BuildOutputTab()
 			ApplyNdiOutput(true);
 	});
 	v->addWidget(ng);
+
+	// 精彩重播：一直保留最近 N 秒，按一下存成檔案，可以馬上放到預覽重播
+	auto *rg = new QGroupBox(QStringLiteral("精彩重播"));
+	auto *rf = new QFormLayout(rg);
+	replayBox_ = new QCheckBox(QStringLiteral("開啟（一直保留最近的畫面）"));
+	replayBox_->setToolTip(QStringLiteral("跟推流、錄影共用同一份編碼；開啟時不能變更幀率"));
+	replaySeconds_ = new QSpinBox;
+	replaySeconds_->setRange(5, 600);
+	replaySeconds_->setSuffix(QStringLiteral(" 秒"));
+	replaySeconds_->setValue(20);
+	replaySaveBtn_ = new QPushButton(QStringLiteral("存下精彩重播（Ctrl+R）"));
+	replaySaveBtn_->setEnabled(false);
+	replayToPreview_ = new QCheckBox(QStringLiteral("存好後放到預覽（「精彩重播」場景）"));
+	replayToPreview_->setChecked(true);
+	replayStatus_ = new QLabel;
+	replayStatus_->setWordWrap(true);
+	replayStatus_->setObjectName(QStringLiteral("hint"));
+	rf->addRow(QString(), replayBox_);
+	rf->addRow(QStringLiteral("保留長度"), replaySeconds_);
+	rf->addRow(replaySaveBtn_);
+	rf->addRow(QString(), replayToPreview_);
+	rf->addRow(replayStatus_);
+	connect(replayBox_, &QCheckBox::toggled, this, [this](bool on) {
+		QSettings().setValue("replay/enabled", on);
+		ApplyReplay(true);
+	});
+	connect(replaySeconds_, &QSpinBox::editingFinished, this, [this] {
+		QSettings().setValue("replay/seconds", replaySeconds_->value());
+		if (engine_.ReplayBufferActive()) { // 改長度要重新開始
+			engine_.StopReplayBuffer();
+			ApplyReplay(true);
+		}
+	});
+	connect(replayToPreview_, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("replay/toPreview", on); });
+	connect(replaySaveBtn_, &QPushButton::clicked, this, [this] { SaveReplayNow(); });
+	auto *replayKey = new QShortcut(QKeySequence(QStringLiteral("Ctrl+R")), this);
+	connect(replayKey, &QShortcut::activated, this, [this] { SaveReplayNow(); });
+	engine_.onReplaySaved = [this](const std::string &path) {
+		QMetaObject::invokeMethod(this, [this, path] { OnReplaySaved(path); }, Qt::QueuedConnection);
+	};
+	v->addWidget(rg);
 	v->addStretch(1);
 	return w;
+}
+
+void MainWindow::ApplyReplay(bool showErrors)
+{
+	if (!replayBox_)
+		return;
+	if (!replayBox_->isChecked()) {
+		engine_.StopReplayBuffer();
+	} else if (!engine_.ReplayBufferActive()) {
+		const QString dir = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) +
+				    QStringLiteral("/Meikou Live Studio"); // 跟錄影同一個資料夾
+		QDir().mkpath(dir);
+		std::string err;
+		if (!engine_.StartReplayBuffer(CurrentEncodeConfig(), replaySeconds_->value(), S(dir), err)) {
+			replayBox_->blockSignals(true);
+			replayBox_->setChecked(false);
+			replayBox_->blockSignals(false);
+			if (showErrors)
+				QMessageBox::warning(this, windowTitle(), QStringLiteral("精彩重播無法開啟：\n%1").arg(Q(err)));
+		}
+	}
+	const bool on = engine_.ReplayBufferActive();
+	replaySaveBtn_->setEnabled(on);
+	replaySeconds_->setEnabled(true);
+	replayStatus_->setText(on ? QStringLiteral("● 保留中：按「存下精彩重播」或 Ctrl+R，存下最近 %1 秒。").arg(replaySeconds_->value())
+				  : QStringLiteral("未開啟"));
+}
+
+void MainWindow::SaveReplayNow()
+{
+	if (!engine_.ReplayBufferActive()) {
+		replayStatus_->setText(QStringLiteral("請先開啟精彩重播。"));
+		return;
+	}
+	engine_.SaveReplay();
+	replayStatus_->setText(QStringLiteral("存檔中…"));
+}
+
+void MainWindow::OnReplaySaved(const std::string &path)
+{
+	lastReplayPath_ = Q(path);
+	replayStatus_->setText(QStringLiteral("已存下：%1").arg(QDir::toNativeSeparators(lastReplayPath_)));
+	if (!replayToPreview_ || !replayToPreview_->isChecked() || path.empty())
+		return;
+	// 放到「精彩重播」場景：沒有就建立；有就換成這次的檔案，放到預覽，送出時從頭播放
+	Input *scene = nullptr;
+	for (Input *sc : engine_.Scenes())
+		if (sc->name == "精彩重播")
+			scene = sc;
+	Input *media = engine_.FindInput(replayInputUid_);
+	if (!media) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_bool(s, "is_local_file", true);
+		obs_data_set_string(s, "local_file", path.c_str());
+		obs_data_set_bool(s, "looping", false);
+		media = engine_.AddInput("ffmpeg_source", "精彩重播影片", s);
+		obs_data_release(s);
+		if (!media)
+			return;
+		replayInputUid_ = media->uid;
+	} else {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "local_file", path.c_str());
+		obs_source_update(media->source, s);
+		obs_data_release(s);
+	}
+	if (!scene) {
+		scene = engine_.CreateScene("精彩重播");
+		if (scene)
+			engine_.AddSourceToScene(scene, media);
+	}
+	RebuildRows();
+	if (scene)
+		SelectScene(scene->uid);
+	ScheduleSave();
+}
+
+void MainWindow::OpenProjector(QScreen *screen)
+{
+	// 同一個螢幕只開一個全螢幕輸出
+	if (screen)
+		for (const auto &p : projectors_)
+			if (p && p->TargetScreen() == screen) {
+				p->raise();
+				return;
+			}
+	auto *p = new ProjectorWindow(engine_, screen);
+	projectors_.push_back(p);
+}
+
+int MainWindow::ProjectorCount() const
+{
+	int n = 0;
+	for (const auto &p : projectors_)
+		if (p)
+			n++;
+	return n;
+}
+
+void MainWindow::CloseProjectors()
+{
+	for (const auto &p : projectors_)
+		if (p)
+			p->close();
+	projectors_.clear();
 }
 
 bool MainWindow::EnsureNdiRuntime()
@@ -2276,6 +2456,12 @@ void MainWindow::LoadSettings()
 		mainSplit_->restoreState(st.value("window/mainSplit2").toByteArray());
 		bottomSplit_->restoreState(st.value("window/bottomSplit2").toByteArray());
 	}
+	replaySeconds_->setValue(st.value("replay/seconds", 20).toInt());
+	replayToPreview_->setChecked(st.value("replay/toPreview", true).toBool());
+	replayBox_->blockSignals(true);
+	replayBox_->setChecked(st.value("replay/enabled", false).toBool());
+	replayBox_->blockSignals(false);
+	QTimer::singleShot(0, this, [this] { ApplyReplay(false); }); // 上次開著：啟動後自動開始保留
 	ndiNameEdit_->setText(st.value("ndi/outputName", QStringLiteral("Meikou Live Studio")).toString());
 	ndiOutBox_->blockSignals(true);
 	ndiOutBox_->setChecked(st.value("ndi/outputEnabled", false).toBool());
@@ -2448,6 +2634,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
 	}
 	statsTimer_->stop();
 	saveTimer_->stop();
+	CloseProjectors(); // 全螢幕輸出要在引擎關閉前釋放
+	engine_.onReplaySaved = nullptr;
 	pvwDisplay_->DestroyDisplay();
 	pgmDisplay_->DestroyDisplay();
 	event->accept();

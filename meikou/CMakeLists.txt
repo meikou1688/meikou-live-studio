@@ -56,6 +56,8 @@ target_sources(
     src/RemoteAccess.hpp
     src/AudioEffects.cpp
     src/AudioEffects.hpp
+    src/Projector.cpp
+    src/Projector.hpp
     src/VideoEffects.cpp
     src/VideoEffects.hpp
     src/VideoEffectsDialog.cpp

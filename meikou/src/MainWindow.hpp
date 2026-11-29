@@ -4,6 +4,7 @@
 #include "Updater.hpp"
 
 #include <QMainWindow>
+#include <QPointer>
 
 #include <vector>
 
@@ -20,11 +21,14 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QSpinBox;
+class QScreen;
 class QTableWidget;
 class QVBoxLayout;
 class QTimer;
 
 namespace meikou {
+
+class ProjectorWindow;
 
 class AudioMixer;
 class Display;
@@ -92,8 +96,15 @@ private:
 	void ToggleStream();
 	void ToggleRecord();
 	void ApplyNdiOutput(bool showErrors);
+	void ApplyReplay(bool showErrors);
+	void SaveReplayNow();
+	void OnReplaySaved(const std::string &path);
 public:
 	void OpenVideoEffects(const std::string &uid); // 巡檢也會用
+	void OpenProjector(QScreen *screen);           // screen 為 nullptr＝獨立視窗
+	int ProjectorCount() const;
+	void CloseProjectors();
+	QString LastReplayPath() const { return lastReplayPath_; }
 private:
 	void UpdateNdiStatus();
 	bool EnsureNdiRuntime(); // 沒裝 NDI Runtime 時提示並可開啟官方下載頁
@@ -158,6 +169,14 @@ private:
 	QPushButton *recordButton_ = nullptr;
 	QLabel *outputStatus_ = nullptr;
 	QSpinBox *delayBox_ = nullptr;
+	QCheckBox *replayBox_ = nullptr;
+	QSpinBox *replaySeconds_ = nullptr;
+	QPushButton *replaySaveBtn_ = nullptr;
+	QCheckBox *replayToPreview_ = nullptr;
+	QLabel *replayStatus_ = nullptr;
+	QString lastReplayPath_;
+	std::string replayInputUid_;
+	std::vector<QPointer<ProjectorWindow>> projectors_;
 	QCheckBox *ndiOutBox_ = nullptr;
 	QLineEdit *ndiNameEdit_ = nullptr;
 	QLabel *ndiStatus_ = nullptr;
