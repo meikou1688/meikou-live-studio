@@ -13,6 +13,8 @@
 #include "VideoEffects.hpp"
 #include "VideoEffectsDialog.hpp"
 #include "Projector.hpp"
+#include "MeetingDialog.hpp"
+#include "VirtualCam.hpp"
 #include "Engine.hpp"
 #include "GraphicSource.hpp"
 #include "GraphicsRender.hpp"
@@ -1161,6 +1163,61 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		engine.Targets().clear();
 	}
 
+	// ------------------------------------------------ 虛擬攝影機（Windows）
+	rep.Section(QStringLiteral("虛擬攝影機"));
+#ifdef _WIN32
+	{
+		const bool required = qEnvironmentVariableIntValue("MEIKOU_REQUIRE_VCAM") == 1;
+		const bool sup = vcam::Supported();
+		rep.Check(QStringLiteral("內建虛擬攝影機元件（Meikou Virtual Camera）"), sup,
+			  QString::fromStdString(vcam::ModulePath()), !required);
+		if (sup) {
+			std::string ie;
+			const bool inst = vcam::Installed() || vcam::Install(true, ie, 60000);
+			rep.Check(QStringLiteral("註冊虛擬攝影機（系統管理員允許）"), inst, QString::fromStdString(ie), !required);
+			if (inst) {
+				std::string ve;
+				const bool on = engine.StartVirtualCam(ve);
+				rep.Check(QStringLiteral("開啟虛擬攝影機"), on && engine.VirtualCamActive(), QString::fromStdString(ve));
+
+				// 用 DirectShow 攝影機來源當作「會議軟體」：找得到 Meikou Virtual Camera，而且收到播出畫面
+				std::string devId;
+				if (obs_properties_t *props = obs_get_source_properties(platform::kCamera)) {
+					if (obs_property_t *list = obs_properties_get(props, "video_device_id")) {
+						for (size_t i = 0; i < obs_property_list_item_count(list); i++) {
+							const char *name = obs_property_list_item_name(list, i);
+							if (name && std::string(name).rfind(vcam::kDeviceName, 0) == 0)
+								devId = obs_property_list_item_string(list, i);
+						}
+					}
+					obs_properties_destroy(props);
+				}
+				rep.Check(QStringLiteral("攝影機清單裡有「Meikou Virtual Camera」（會議軟體看得到）"), !devId.empty(),
+					  QString::fromStdString(devId));
+				if (!devId.empty() && on) {
+					obs_data_t *cs = obs_data_create();
+					obs_data_set_string(cs, "video_device_id", devId.c_str());
+					Input *cam = engine.AddInput(platform::kCamera, "虛擬攝影機接收（巡檢）", cs);
+					obs_data_release(cs);
+					const bool got = cam && waitFor([&] {
+						return obs_source_get_width(cam->source) == 1920 && obs_source_get_height(cam->source) == 1080;
+					}, 20000);
+					rep.Check(QStringLiteral("從虛擬攝影機收到 1920×1080 播出畫面"), got,
+						  cam ? QStringLiteral("%1×%2").arg(obs_source_get_width(cam->source))
+								.arg(obs_source_get_height(cam->source))
+						      : QStringLiteral("無法建立"));
+					if (cam)
+						engine.RemoveInput(cam->uid);
+				}
+				engine.StopVirtualCam();
+				rep.Check(QStringLiteral("關閉虛擬攝影機"), !engine.VirtualCamActive());
+			}
+		}
+	}
+#else
+	rep.Check(QStringLiteral("macOS 沒有內建虛擬攝影機（會議模式改用 NDI Virtual Input）"), !vcam::Supported());
+#endif
+
 	// ------------------------------------------------ NDI
 	rep.Section(QStringLiteral("NDI"));
 	{
@@ -1796,6 +1853,56 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				if (tw->objectName() == QLatin1String("projector") && tw->isVisible())
 					left++;
 			rep.Check(QStringLiteral("關閉所有畫面輸出"), left == 0 && window->ProjectorCount() == 0);
+		}
+
+		// ------------------------------------------------ 會議模式
+		rep.Section(QStringLiteral("會議模式"));
+		{
+			window->OpenMeetingDialog();
+			pump(400);
+			QDialog *md = nullptr;
+			for (QWidget *tw : QApplication::topLevelWidgets())
+				if (tw->objectName() == QLatin1String("meetingDialog") && tw->isVisible())
+					md = qobject_cast<QDialog *>(tw);
+			rep.Check(QStringLiteral("開啟會議模式視窗"), md != nullptr);
+			const QString tool = MeetingDialog::FindNdiWebcamTool();
+			rep.Check(QStringLiteral("檢查 NDI Tools 的 Webcam／Virtual Input"), true,
+				  tool.isEmpty() ? QStringLiteral("這台沒有安裝（會顯示下載按鈕）") : tool);
+			QPushButton *nb = md ? md->findChild<QPushButton *>(QStringLiteral("meetingNdiBtn")) : nullptr;
+			if (md && nb && ndi::Available()) {
+				const bool before = engine.NdiOutputActive();
+				nb->click();
+				const bool toggled = waitFor([&] { return engine.NdiOutputActive() != before; }, 5000);
+				nb->click();
+				const bool back = waitFor([&] { return engine.NdiOutputActive() == before; }, 5000);
+				rep.Check(QStringLiteral("會議模式：一鍵開關 NDI 輸出"), toggled && back);
+			} else {
+				rep.Check(QStringLiteral("會議模式：一鍵開關 NDI 輸出"), false,
+					  QStringLiteral("沒有 NDI Runtime，按鈕停用"), !ndi::Available() ? true : false);
+			}
+#ifdef _WIN32
+			QPushButton *vb = md ? md->findChild<QPushButton *>(QStringLiteral("vcamOnBtn")) : nullptr;
+			if (vb && vcam::Installed()) {
+				vb->click();
+				const bool vOn = waitFor([&] { return engine.VirtualCamActive(); }, 5000);
+				vb->click();
+				const bool vOff = waitFor([&] { return !engine.VirtualCamActive(); }, 5000);
+				rep.Check(QStringLiteral("會議模式：一鍵開關虛擬攝影機"), vOn && vOff);
+			} else {
+				rep.Check(QStringLiteral("會議模式：一鍵開關虛擬攝影機"), false,
+					  vb ? QStringLiteral("虛擬攝影機沒有安裝") : QStringLiteral("找不到按鈕"),
+					  qEnvironmentVariableIntValue("MEIKOU_REQUIRE_VCAM") != 1);
+			}
+#endif
+			QPushButton *tb = md ? md->findChild<QPushButton *>(QStringLiteral("meetingToolBtn")) : nullptr;
+			rep.Check(QStringLiteral("會議模式：NDI Tools 按鈕"),
+				  tb && (tool.isEmpty() ? tb->text().contains(QStringLiteral("下載")) : tb->text().contains(QStringLiteral("開啟"))),
+				  tb ? tb->text() : QString());
+			if (md) {
+				md->grab().save(QDir(shotsDir).filePath(QStringLiteral("meeting.png")));
+				md->close();
+			}
+			pump(200);
 		}
 
 		// ------------------------------------------------ 精彩重播：存好放到預覽

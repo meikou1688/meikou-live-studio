@@ -218,6 +218,11 @@ public:
 	std::string LastReplayPath() const;
 	std::function<void(const std::string &path)> onReplaySaved; // 在 libobs 的執行緒呼叫
 
+	// ---------- 虛擬攝影機（Windows：Meikou Virtual Camera） ----------
+	bool StartVirtualCam(std::string &error);
+	void StopVirtualCam();
+	bool VirtualCamActive() const;
+
 	// ---------- NDI 輸出（把播出畫面送到區網） ----------
 	bool StartNdiOutput(const std::string &name, std::string &error);
 	void StopNdiOutput();
@@ -280,6 +285,7 @@ private:
 	obs_output_t *recordOutput_ = nullptr;
 	obs_output_t *ndiOutput_ = nullptr;
 	obs_output_t *replayOutput_ = nullptr;
+	obs_output_t *vcamOutput_ = nullptr;
 	int replaySeconds_ = 20;
 	static void OnReplaySaved(void *param, calldata_t *cd);
 	std::string ndiName_;

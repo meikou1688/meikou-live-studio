@@ -59,9 +59,13 @@ target_sources(
     src/Projector.cpp
     src/Projector.hpp
     src/VideoEffects.cpp
+    src/VirtualCam.cpp
+    src/VirtualCam.hpp
     src/VideoEffects.hpp
     src/VideoEffectsDialog.cpp
     src/VideoEffectsDialog.hpp
+    src/MeetingDialog.cpp
+    src/MeetingDialog.hpp
     src/NdiRuntime.cpp
     src/NdiRuntime.hpp
     src/NdiSource.cpp

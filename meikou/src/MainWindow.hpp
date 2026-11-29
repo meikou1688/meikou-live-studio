@@ -102,6 +102,7 @@ private:
 public:
 	void OpenVideoEffects(const std::string &uid); // 巡檢也會用
 	void OpenProjector(QScreen *screen);           // screen 為 nullptr＝獨立視窗
+	void OpenMeetingDialog();                      // 會議模式
 	int ProjectorCount() const;
 	void CloseProjectors();
 	QString LastReplayPath() const { return lastReplayPath_; }

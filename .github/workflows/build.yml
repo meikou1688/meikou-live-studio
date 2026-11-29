@@ -9,6 +9,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "指定版本號（特別版用，例如 2.0.0-m2.64.1）；空白＝自動編號"
+        required: false
+        default: ""
 
 concurrency:
   group: build-${{ github.ref }}
@@ -18,8 +23,10 @@ permissions:
   contents: write
 
 env:
-  MEIKOU_VERSION: 2.0.0-m2.${{ github.run_number }}
+  MEIKOU_VERSION: ${{ inputs.version || format('2.0.0-m2.{0}', github.run_number) }}
   MEIKOU_VIVERSION: 2.0.0.${{ github.run_number }}
+  # 內建虛擬攝影機（Windows）的 GUID，跟 meikou/src/VirtualCam.hpp、installer/meikou.nsi 一樣
+  VIRTUALCAM_GUID: D0B19391-1678-4BD8-8E59-B737BD5EFFEC
   # OBS 核心版本寫在 obs-version.txt（自動更新流程會改它）
 
 jobs:
@@ -73,10 +80,21 @@ jobs:
           if ($proc.ExitCode -notin 0, 3010) { throw "bad exit code: $($proc.ExitCode)" }
           if (-not (Test-Path -Path "$vsPath\VC\Tools\MSVC\14.44*\atlmfc\include\atlbase.h")) { throw "ATL header not found" }
 
+      - name: Brand the virtual camera（Meikou Virtual Camera）
+        run: |
+          $f = 'obs-studio/plugins/win-dshow/virtualcam-module/virtualcam-module.cpp'
+          $c = Get-Content $f -Raw
+          $n = ([regex]::Matches($c, 'L"OBS Virtual Camera"')).Count
+          if ($n -lt 1) { throw "virtual camera name not found" }
+          $c.Replace('L"OBS Virtual Camera"', 'L"Meikou Virtual Camera"') | Set-Content -Path $f -NoNewline
+          Copy-Item meikou/resources/virtualcam/placeholder.png obs-studio/plugins/win-dshow/data/placeholder.png -Force
+          Write-Host "renamed $n place(s)"
+
       - name: Configure
         working-directory: obs-studio
         run: >
           cmake --preset windows-x64
+          "-DVIRTUALCAM_GUID=$env:VIRTUALCAM_GUID"
           "-DENABLE_FRONTEND=OFF"
           "-DENABLE_BROWSER=OFF"
           "-DENABLE_SCRIPTING=OFF"
@@ -100,6 +118,14 @@ jobs:
           robocopy $rundir $stage /E /XF *.pdb *.lib *.exp /NFL /NDL /NJH /NJS
           if ($LASTEXITCODE -ge 8) { throw "robocopy failed $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
+          # 內建虛擬攝影機：64 位元元件一定要有；32 位元元件（給 32 位元的舊軟體）有編出來就一起放
+          $vc64 = Get-ChildItem $stage -Recurse -Filter 'obs-virtualcam-module64.dll' | Select-Object -First 1
+          if (-not $vc64) { throw 'obs-virtualcam-module64.dll not found' }
+          if (-not (Get-ChildItem $stage -Recurse -Filter 'obs-virtualcam-module32.dll')) {
+            $vc32 = Get-ChildItem 'obs-studio/build_x86' -Recurse -Filter 'obs-virtualcam-module32.dll' -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match 'RelWithDebInfo|Release' } | Select-Object -First 1
+            if ($vc32) { Copy-Item $vc32.FullName $vc64.DirectoryName -Force }
+          }
+          Get-ChildItem $stage -Recurse -Filter 'obs-virtualcam-module*.dll' | ForEach-Object { Write-Host "virtual camera: $($_.FullName)" }
           # 一起附上 Visual C++ 執行階段，沒裝過 VC++ 可轉散發套件的電腦也能直接執行
           $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           $crt = Get-ChildItem "$vsPath\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory | Sort-Object FullName -Descending | Select-Object -First 1
@@ -167,6 +193,8 @@ jobs:
 
       - name: Self test（自動巡檢）
         continue-on-error: true
+        env:
+          MEIKOU_REQUIRE_VCAM: "1" # Windows 一定要有內建虛擬攝影機
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'meikou-portable'
           $st = Join-Path $pwd 'selftest'
@@ -176,7 +204,7 @@ jobs:
           $bin = "$stage\bin\64bit"
           if ($env:MEIKOU_INSTALLED_BIN) { $bin = $env:MEIKOU_INSTALLED_BIN; Write-Host "self test runs the installed program: $bin" }
           $p = Start-Process "$bin\meikou-live-studio.exe" -ArgumentList '--selftest','--report',"$st\report.json",'--shots',"$st",'--rtmp','rtmp://127.0.0.1:1935/live' -WorkingDirectory $bin -PassThru
-          if (-not $p.WaitForExit(360000)) { $p.Kill(); Write-Host 'SELFTEST TIMEOUT' }
+          if (-not $p.WaitForExit(540000)) { $p.Kill(); Write-Host 'SELFTEST TIMEOUT' }
           Write-Host "selftest exit code: $($p.ExitCode)"
           Start-Sleep 1
           Stop-Process $sink -ErrorAction SilentlyContinue
@@ -194,6 +222,7 @@ jobs:
             $j | Add-Member -NotePropertyName uninstall_removed_files -NotePropertyValue (-not (Test-Path $dir))
             $j | Add-Member -NotePropertyName uninstall_removed_menu -NotePropertyValue (-not (Test-Path $menu))
             $j | Add-Member -NotePropertyName uninstall_removed_registry -NotePropertyValue (-not $reg)
+            $j | Add-Member -NotePropertyName uninstall_removed_virtualcam -NotePropertyValue (-not (Test-Path "Registry::HKEY_CLASSES_ROOT\CLSID\{$env:VIRTUALCAM_GUID}"))
             $j | Add-Member -NotePropertyName uninstall_removed_desktop_shortcut -NotePropertyValue (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Meikou Live Studio 2.lnk')))
             $j | ConvertTo-Json | Set-Content -Encoding utf8 "$st\install.json"
             Get-Content "$st\install.json"

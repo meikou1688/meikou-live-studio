@@ -1,6 +1,8 @@
 #include "MainWindow.hpp"
 #include "FlowLayout.hpp"
 #include "MediaControl.hpp"
+#include "MeetingDialog.hpp"
+#include "VirtualCam.hpp"
 #include "NdiRuntime.hpp"
 #include "Projector.hpp"
 #include "VideoEffects.hpp"
@@ -439,6 +441,13 @@ QWidget *MainWindow::BuildTopBar()
 	});
 	outBtn->setMenu(outMenu);
 	h->addWidget(outBtn);
+
+	// 會議模式：把播出畫面帶進 Zoom、Meet、WebEx、Teams
+	auto *meetBtn = new QPushButton(QStringLiteral("會議模式"));
+	meetBtn->setObjectName(QStringLiteral("flat"));
+	meetBtn->setToolTip(QStringLiteral("把播出畫面與聲音當成攝影機、麥克風，帶進 Zoom、Google Meet、WebEx、Teams"));
+	connect(meetBtn, &QPushButton::clicked, this, [this] { OpenMeetingDialog(); });
+	h->addWidget(meetBtn);
 
 	phoneBtn_ = new QPushButton(QStringLiteral("手機攝影機"));
 	phoneBtn_->setObjectName(QStringLiteral("flat"));
@@ -1034,6 +1043,44 @@ void MainWindow::OnReplaySaved(const std::string &path)
 	if (scene)
 		SelectScene(scene->uid);
 	ScheduleSave();
+}
+
+void MainWindow::OpenMeetingDialog()
+{
+	MeetingDialog::Hooks hooks;
+	hooks.ndiOutputOn = [this] { return engine_.NdiOutputActive(); };
+	hooks.setNdiOutput = [this](bool on) {
+		if (ndiOutBox_)
+			ndiOutBox_->setChecked(on); // 跟「推流／錄影」分頁的開關同步，會自動存設定
+	};
+	hooks.ndiName = [this] {
+		const QString n = ndiNameEdit_ ? ndiNameEdit_->text().trimmed() : QString();
+		return n.isEmpty() ? QStringLiteral("Meikou Live Studio") : n;
+	};
+	hooks.openWindowProjector = [this] { OpenProjector(nullptr); };
+	hooks.vcamSupported = [] { return vcam::Supported(); };
+	hooks.vcamInstalled = [] { return vcam::Installed(); };
+	hooks.installVcam = [](bool install, QString &error) {
+		std::string e;
+		const bool ok = vcam::Install(install, e);
+		error = QString::fromStdString(e);
+		return ok;
+	};
+	hooks.vcamOn = [this] { return engine_.VirtualCamActive(); };
+	hooks.setVcam = [this](bool on, QString &error) {
+		if (!on) {
+			engine_.StopVirtualCam();
+			QSettings().setValue("vcam/enabled", false);
+			return true;
+		}
+		std::string e;
+		const bool ok = engine_.StartVirtualCam(e);
+		error = QString::fromStdString(e);
+		QSettings().setValue("vcam/enabled", ok);
+		return ok;
+	};
+	auto *dlg = new MeetingDialog(std::move(hooks), this);
+	dlg->show();
 }
 
 void MainWindow::OpenProjector(QScreen *screen)
@@ -2462,6 +2509,12 @@ void MainWindow::LoadSettings()
 	replayBox_->setChecked(st.value("replay/enabled", false).toBool());
 	replayBox_->blockSignals(false);
 	QTimer::singleShot(0, this, [this] { ApplyReplay(false); }); // 上次開著：啟動後自動開始保留
+	if (st.value("vcam/enabled", false).toBool())
+		QTimer::singleShot(0, this, [this] {
+			std::string e;
+			if (vcam::Installed() && !engine_.StartVirtualCam(e))
+				blog(LOG_WARNING, "[vcam] auto start failed: %s", e.c_str());
+		});
 	ndiNameEdit_->setText(st.value("ndi/outputName", QStringLiteral("Meikou Live Studio")).toString());
 	ndiOutBox_->blockSignals(true);
 	ndiOutBox_->setChecked(st.value("ndi/outputEnabled", false).toBool());

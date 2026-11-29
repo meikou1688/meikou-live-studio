@@ -2,6 +2,7 @@
 
 #include "AudioEffects.hpp"
 #include "VideoEffects.hpp"
+#include "VirtualCam.hpp"
 #include "GraphicSource.hpp"
 #include "NdiOutput.hpp"
 #include "NdiRuntime.hpp"
@@ -287,10 +288,13 @@ bool Engine::ResetVideo(int fpsNum, int fpsDen, std::string &error)
 		error = "推流、錄影或精彩重播開啟時不能變更幀率";
 		return false;
 	}
-	// NDI 輸出開著時先暫停，換好幀率再自動接上
+	// NDI 輸出、虛擬攝影機開著時先暫停，換好幀率再自動接上
 	const bool ndiWasOn = NdiOutputActive();
 	if (ndiWasOn)
 		StopNdiOutputNow();
+	const bool vcamWasOn = VirtualCamActive();
+	if (vcamWasOn)
+		StopVirtualCam();
 
 	struct obs_video_info ovi = {};
 	ovi.graphics_module = platform::kGraphicsModule;
@@ -319,6 +323,10 @@ bool Engine::ResetVideo(int fpsNum, int fpsDen, std::string &error)
 			std::string ignored;
 			StartNdiOutput(ndiName_, ignored);
 		}
+		if (vcamWasOn) {
+			std::string ignored;
+			StartVirtualCam(ignored);
+		}
 		return false;
 	}
 	blog(LOG_INFO, "Video reset: 1920x1080 @ %d/%d", fpsNum, fpsDen);
@@ -326,6 +334,11 @@ bool Engine::ResetVideo(int fpsNum, int fpsDen, std::string &error)
 		std::string ndiErr;
 		if (!StartNdiOutput(ndiName_, ndiErr))
 			blog(LOG_WARNING, "[NDI] restart after video reset failed: %s", ndiErr.c_str());
+	}
+	if (vcamWasOn) {
+		std::string vErr;
+		if (!StartVirtualCam(vErr))
+			blog(LOG_WARNING, "[vcam] restart after video reset failed: %s", vErr.c_str());
 	}
 	return true;
 }
@@ -336,6 +349,7 @@ void Engine::Shutdown()
 		return;
 
 	StopNdiOutputNow();
+	StopVirtualCam();
 	StopReplayBuffer();
 	for (auto &t : targets_) {
 		if (t.output && obs_output_active(t.output))
@@ -477,6 +491,60 @@ void Engine::StopNdiOutputNow()
 	}
 	obs_output_release(ndiOutput_);
 	ndiOutput_ = nullptr;
+}
+
+// ---------------------------------------------------------------- 虛擬攝影機（Windows）
+bool Engine::StartVirtualCam(std::string &error)
+{
+	if (VirtualCamActive())
+		return true;
+	if (!vcam::Supported()) {
+		error = "這個版本沒有內建虛擬攝影機";
+		return false;
+	}
+	if (!vcam::Installed()) {
+		error = "虛擬攝影機還沒安裝（第一次需要系統管理員允許）";
+		return false;
+	}
+	if (vcamOutput_) {
+		obs_output_release(vcamOutput_);
+		vcamOutput_ = nullptr;
+	}
+	vcamOutput_ = obs_output_create("virtualcam_output", "Meikou Virtual Camera", nullptr, nullptr);
+	if (!vcamOutput_) {
+		error = "無法建立虛擬攝影機輸出";
+		return false;
+	}
+	if (!obs_output_start(vcamOutput_)) {
+		const char *le = obs_output_get_last_error(vcamOutput_);
+		error = (le && *le) ? le : "虛擬攝影機無法開始";
+		obs_output_release(vcamOutput_);
+		vcamOutput_ = nullptr;
+		return false;
+	}
+	blog(LOG_INFO, "[vcam] started");
+	return true;
+}
+
+void Engine::StopVirtualCam()
+{
+	if (!vcamOutput_)
+		return;
+	if (obs_output_active(vcamOutput_)) {
+		obs_output_stop(vcamOutput_);
+		for (int i = 0; i < 300 && obs_output_active(vcamOutput_); i++)
+			os_sleep_ms(10);
+		if (obs_output_active(vcamOutput_))
+			obs_output_force_stop(vcamOutput_);
+	}
+	obs_output_release(vcamOutput_);
+	vcamOutput_ = nullptr;
+	blog(LOG_INFO, "[vcam] stopped");
+}
+
+bool Engine::VirtualCamActive() const
+{
+	return vcamOutput_ && obs_output_active(vcamOutput_);
 }
 
 bool Engine::NdiOutputActive() const

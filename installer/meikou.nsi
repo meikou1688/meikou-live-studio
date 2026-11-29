@@ -12,6 +12,7 @@ ManifestDPIAware true
   !define VIVERSION "2.0.0.0"
 !endif
 
+!define VCAM_GUID "D0B19391-1678-4BD8-8E59-B737BD5EFFEC" ; 跟 meikou/src/VirtualCam.hpp 一樣
 !define APPNAME "Meikou Live Studio 2"
 !define APPEXE "meikou-live-studio.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MeikouLiveStudio2"
@@ -89,6 +90,15 @@ SectionEnd
 Section "Uninstall"
   nsExec::Exec 'taskkill /IM "${APPEXE}" /F'
   Sleep 500
+  ; 有註冊內建虛擬攝影機（Meikou Virtual Camera）就先移除註冊（會請求系統管理員允許）
+  SetRegView 64
+  ReadRegStr $1 HKCR "CLSID\{${VCAM_GUID}}\InprocServer32" ""
+  SetRegView 32
+  ReadRegStr $2 HKCR "CLSID\{${VCAM_GUID}}\InprocServer32" ""
+  SetRegView default
+  StrCmp "$1$2" "" vcam_done
+  ExecShellWait "runas" "$WINDIR\Sysnative\cmd.exe" '/c ""$WINDIR\System32\regsvr32.exe" /s /u "$1" & "$WINDIR\SysWOW64\regsvr32.exe" /s /u "$2""' SW_HIDE
+vcam_done:
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
   RMDir /r "$INSTDIR"
