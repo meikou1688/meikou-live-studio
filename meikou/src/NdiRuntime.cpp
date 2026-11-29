@@ -183,7 +183,8 @@ void FindLoop()
 	NDIlib_find_create_t create;
 	create.show_local_sources = true;
 	create.p_groups = nullptr;
-	create.p_extra_ips = nullptr;
+	// 本機也直接詢問一次：macOS 的區域網路權限還沒允許時，至少找得到這台電腦自己的 NDI 來源
+	create.p_extra_ips = "127.0.0.1";
 	NDIlib_find_instance_t finder = lib->find_create_v2(&create);
 	if (!finder) {
 		blog(LOG_WARNING, "[NDI] find_create failed");
