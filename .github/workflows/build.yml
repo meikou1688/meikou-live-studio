@@ -455,6 +455,34 @@ jobs:
         with:
           pattern: selftest-*
           path: selftest
+      - name: Both platforms must be complete（兩版都要齊全才發布）
+        # 嚴格規則：Windows 與 macOS 兩版、同一個 commit、巡檢都 0 失敗，少一樣就不發布
+        run: |
+          python3 - <<'PY'
+          import glob, json, sys
+          need = ["-Windows-x64-Setup.exe", "-Windows-x64-portable.zip", "-macOS-AppleSilicon.pkg", "-macOS-AppleSilicon.zip"]
+          files = [f for f in glob.glob("dist/*")]
+          bad = []
+          for suffix in need:
+              hits = [f for f in files if f.endswith(suffix)]
+              if len(hits) != 1:
+                  bad.append(f"安裝檔 {suffix}：找到 {len(hits)} 個")
+          reports = {}
+          for path in glob.glob("selftest/**/report.json", recursive=True):
+              r = json.load(open(path, encoding="utf-8"))
+              plat = str(r.get("platform", "")).lower()
+              reports["windows" if "windows" in plat else "macos"] = r
+          for key in ("windows", "macos"):
+              r = reports.get(key)
+              if not r:
+                  bad.append(f"{key} 沒有巡檢報告")
+              elif r.get("failed", 1) != 0:
+                  bad.append(f"{key} 巡檢有 {r.get('failed')} 項失敗")
+          if bad:
+              print("不發布：", *bad, sep="\n  ")
+              sys.exit(1)
+          print("兩版齊全：", *sorted(files), sep="\n  ")
+          PY
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -116,6 +116,15 @@ bool ParseLatestRelease(const QByteArray &json, const QString &suffix, ReleaseIn
 			continue;
 		QString tag = r.value(QStringLiteral("tag_name")).toString();
 		const QString version = tag.startsWith(u'v') ? tag.mid(1) : tag;
+		// 發布規則：Windows 與 Mac 兩版都在同一次發布裡才算數；只有一邊的版本一律不更新
+		bool hasWin = false, hasMac = false;
+		for (const auto &av : r.value(QStringLiteral("assets")).toArray()) {
+			const QString n = av.toObject().value(QStringLiteral("name")).toString();
+			hasWin = hasWin || n.endsWith(QStringLiteral("-Windows-x64-Setup.exe"));
+			hasMac = hasMac || n.endsWith(QStringLiteral("-macOS-AppleSilicon.pkg"));
+		}
+		if (!hasWin || !hasMac)
+			continue;
 		for (const auto &av : r.value(QStringLiteral("assets")).toArray()) {
 			const QJsonObject a = av.toObject();
 			const QString name = a.value(QStringLiteral("name")).toString();

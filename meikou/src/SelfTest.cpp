@@ -1067,7 +1067,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			     {"name":"MeikouLiveStudio-2.0.0-m2.9-macOS-AppleSilicon.pkg","size":11,"browser_download_url":"m9"}]},
 		  {"tag_name":"v2.0.0-m2.30","draft":true,"assets":[{"name":"MeikouLiveStudio-2.0.0-m2.30-Windows-x64-Setup.exe"}]},
 		  {"tag_name":"v2.0.0-m2.12","draft":false,"name":"new","body":"b","html_url":"u12",
-		   "assets":[{"name":"MeikouLiveStudio-2.0.0-m2.12-Windows-x64-Setup.exe","size":12,"browser_download_url":"d12","digest":"sha256:BB"}]}
+		   "assets":[{"name":"MeikouLiveStudio-2.0.0-m2.12-Windows-x64-Setup.exe","size":12,"browser_download_url":"d12","digest":"sha256:BB"},
+			     {"name":"MeikouLiveStudio-2.0.0-m2.12-macOS-AppleSilicon.pkg","size":13,"browser_download_url":"m12","digest":"sha256:CC"}]},
+		  {"tag_name":"v2.0.0-m2.15","draft":false,"name":"win only","body":"c","html_url":"u15",
+		   "assets":[{"name":"MeikouLiveStudio-2.0.0-m2.15-Windows-x64-Setup.exe","size":15,"browser_download_url":"d15","digest":"sha256:DD"}]}
 		])";
 		ReleaseInfo win, mac;
 		QString perr;
@@ -1075,8 +1078,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		const bool pm = ParseLatestRelease(sample, QStringLiteral("-macOS-AppleSilicon.pkg"), mac, perr);
 		rep.Check(QStringLiteral("找出最新版（跳過草稿、只看這個平台的安裝檔）"),
 			  pw && win.version == QLatin1String("2.0.0-m2.12") && win.sha256 == QLatin1String("bb") && pm &&
-				  mac.version == QLatin1String("2.0.0-m2.9"),
+				  mac.version == QLatin1String("2.0.0-m2.12") && mac.sha256 == QLatin1String("cc"),
 			  win.version + QStringLiteral("／") + mac.version);
+		rep.Check(QStringLiteral("只有單一平台的版本不會被當成更新（兩版要一起發布）"),
+			  win.version != QLatin1String("2.0.0-m2.15") && mac.version != QLatin1String("2.0.0-m2.15"));
 
 		const QString log = ChangelogText();
 		rep.Check(QStringLiteral("更新歷程有內建在程式裡"), log.count(QStringLiteral("\n## ")) >= 5,
