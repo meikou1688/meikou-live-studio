@@ -1,0 +1,14 @@
+# GitHub Actions 元件有新版時，Dependabot 會開合併請求；
+# 「Upstream updates」每週檢查，Windows 與 macOS 巡檢都通過就自動合併並發布（規則見 CLAUDE.md 規則四）
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Asia/Taipei
+    groups:
+      actions:
+        patterns: ["*"]

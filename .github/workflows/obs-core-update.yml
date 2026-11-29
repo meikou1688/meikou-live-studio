@@ -1,15 +1,18 @@
-name: OBS core update
+name: Upstream updates（OBS／NDI／工具跟隨更新）
 
-# 每週自動檢查 OBS 官方正式版（不跟 beta／rc）。有新版就：
-#   1. 開一個 obs-core-<版本> 分支，把 OBS 核心換成新版、更新「更新歷程」
-#   2. 在 Windows 與 Mac 編譯並跑完整自動巡檢（只編譯，不發布）
-#   3. 修正版（例如 33.0.3 → 33.0.4）巡檢全綠 → 自動合併並發布
-#      小改版／大改版（例如 33.0 → 33.1、34.0）→ 留下合併請求，等 Meikou 按「合併」才發布
-#   巡檢沒過 → 開一個問題單（Issue），不發布
+# 規則（CLAUDE.md「規則四」）：只要 OBS、NDI 或其他影響本軟體的元件有更新，
+# 不論修正版、小改版或大改版，我們都要跟著更新。每週一、週四自動檢查：
+#   1. OBS 官方正式版（不跟 beta／rc；發布滿 3 天才跟，避開緊急修正版）
+#   2. NDI SDK 標頭
+#   3. GitHub Actions 元件版本（Dependabot 開的合併請求）
+#   4. 每週相容性檢查：用最新的 NDI Runtime、yt-dlp、Deno 與 GitHub 測試機，把整套程式重新編譯巡檢一次
+# 有更新就開分支，在 Windows 與 macOS 編譯並跑完整巡檢：
+#   兩個平台都通過 → 自動合併並發布（修正版、小改版、大改版都一樣）
+#   沒通過 → 開問題單「需要修正：…」，不發布，要盡快兩版一起修
 
 on:
   schedule:
-    - cron: "23 2 * * 1" # 每週一 10:23（台灣時間）
+    - cron: "23 2 * * 1,4" # 每週一、週四 10:23（台灣時間）
   workflow_dispatch:
     inputs:
       tag:
@@ -19,7 +22,7 @@ on:
       wait_days:
         description: "OBS 發布後至少等幾天再跟（常有緊急修正版）"
         required: false
-        default: "7"
+        default: "3"
 
 permissions:
   contents: write
@@ -28,17 +31,18 @@ permissions:
   issues: write
 
 concurrency:
-  group: obs-core-update
+  group: upstream-update
   cancel-in-progress: false
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
 jobs:
-  update:
-    name: Check and try the new OBS core
+  obs:
+    name: OBS core
     runs-on: ubuntu-latest
     timeout-minutes: 330
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -48,7 +52,7 @@ jobs:
         id: find
         env:
           FORCE_TAG: ${{ inputs.tag }}
-          WAIT_DAYS: ${{ inputs.wait_days || '7' }}
+          WAIT_DAYS: ${{ inputs.wait_days || '3' }}
         run: |
           current=$(tr -d '[:space:]' < obs-version.txt)
           if [ -n "$FORCE_TAG" ]; then
@@ -107,8 +111,7 @@ jobs:
           git commit -q -m "OBS core $CURRENT -> $LATEST"
           git push -q -u origin "$BRANCH"
 
-      - name: Open a merge request
-        id: pr
+      - name: Build on Windows and macOS, publish when both pass
         if: steps.find.outputs.action == 'update'
         env:
           CURRENT: ${{ steps.find.outputs.current }}
@@ -116,88 +119,109 @@ jobs:
           BRANCH: ${{ steps.find.outputs.branch }}
           KIND: ${{ steps.find.outputs.kind }}
         run: |
-          if [ "$KIND" = patch ]; then
-            plan="這是修正版：Windows 與 Mac 巡檢全綠就會自動合併並發布，不用做什麼。"
-          else
-            plan="這是小改版／大改版：巡檢全綠後，請按下面的「Merge pull request」才會發布。"
-          fi
-          body="OBS 官方發布了 **$LATEST**（目前用的是 $CURRENT）。
+          case "$KIND" in patch) kind="修正版";; *) kind="小改版／大改版";; esac
+          bash tools/try-upstream.sh "$BRANCH" "OBS 核心更新：$CURRENT → $LATEST（$kind）" \
+            "OBS 官方發布了 **$LATEST**（目前用的是 $CURRENT，$kind）。
 
           - OBS 官方說明：https://github.com/obsproject/obs-studio/releases/tag/$LATEST
-          - $plan
-          - 編譯與自動巡檢結果會顯示在這裡。"
-          if url=$(gh pr create --base main --head "$BRANCH" --title "OBS 核心更新：$CURRENT → $LATEST" --body "$body" 2>&1); then
-            echo "pr=$url" >> "$GITHUB_OUTPUT"
-            echo "合併請求：$url" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            # 倉庫設定沒開「允許 GitHub Actions 建立合併請求」時，改開問題單附上比較連結
-            echo "無法開合併請求：$url"
-            echo "pr=" >> "$GITHUB_OUTPUT"
+          - 依規則，修正版、小改版、大改版都要跟：Windows 與 macOS 都通過就自動合併並發布。"
+          # 小改版／大改版：另外開一張單，評估 OBS 新功能要不要加進 Meikou
+          if [ "$KIND" != patch ]; then
+            gh issue create --title "評估 OBS $LATEST 新功能" --body "OBS $LATEST 是小改版／大改版，可能帶來新功能或新設定。
+          依規則（CLAUDE.md 規則四），要檢查這些新功能，把對直播穩定與多樣性有幫助的加進 Meikou（Windows 與 macOS 一起做）。
+          - OBS 官方說明：https://github.com/obsproject/obs-studio/releases/tag/$LATEST" || true
           fi
 
-      - name: Build and self-test on Windows and Mac
-        id: build
-        if: steps.find.outputs.action == 'update'
-        env:
-          BRANCH: ${{ steps.find.outputs.branch }}
+  ndi:
+    name: NDI SDK
+    needs: obs
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Check and try new NDI SDK headers
         run: |
-          gh workflow run build.yml --ref "$BRANCH"
+          cur=$(head -n 1 meikou/src/third_party/ndi/Version.txt | tr -d '\r')
+          # NDI SDK 的標頭檔（MIT 授權）；DistroAV 會跟著 NDI 官方 SDK 更新
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/DistroAV/DistroAV.git "$RUNNER_TEMP/dav"
+          git -C "$RUNNER_TEMP/dav" sparse-checkout set lib/ndi
+          src="$RUNNER_TEMP/dav/lib/ndi"
+          new=$(head -n 1 "$src/Version.txt" | tr -d '\r')
+          echo "目前 NDI SDK：$cur　最新：$new" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -z "$new" ] || [ "$new" = "$cur" ]; then echo "已經是最新版。" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          ver=$(echo "$new" | grep -oE 'v[0-9]+(\.[0-9]+)+' | head -n 1)
+          branch="ndi-sdk-${ver:-update}"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            echo "分支 $branch 已經存在（之前試過），這次跳過。" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          for f in "$src"/*.h; do
+            grep -q "MIT license applies to this file" "$f" || { echo "$(basename "$f") 不是 MIT 授權，不更新"; exit 1; }
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "$branch"
+          cp "$src"/*.h "$src/Version.txt" meikou/src/third_party/ndi/
+          python3 tools/changelog.py add meikou/resources/CHANGELOG.md "NDI SDK 更新到 ${ver:-$new}"
+          git add meikou/src/third_party/ndi meikou/resources/CHANGELOG.md
+          git commit -q -m "NDI SDK headers -> $new"
+          git push -q -u origin "$branch"
+          bash tools/try-upstream.sh "$branch" "NDI SDK 更新：${ver:-$new}" "NDI SDK 標頭更新到 $new（MIT 授權）。Windows 與 macOS 都通過就自動合併並發布。"
+
+  actions:
+    name: GitHub Actions versions (Dependabot)
+    needs: [obs, ndi]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge Dependabot updates that passed on both platforms
+        run: |
+          merged=0
+          gh pr list --author "app/dependabot" --state open --json number,headRefName \
+            --jq '.[] | "\(.number) \(.headRefName)"' > prs.txt || true
+          while read -r num ref; do
+            [ -n "$num" ] || continue
+            gate=$(gh run list --workflow build.yml --branch "$ref" --limit 1 --json databaseId --jq '.[0].databaseId' \
+              | xargs -r -I{} gh run view {} --json jobs --jq '.jobs[] | select(.name == "Self-test gate") | .conclusion')
+            echo "#$num $ref：$gate" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$gate" = success ]; then
+              gh pr merge "$num" --squash --delete-branch && merged=1
+            elif [ "$gate" = failure ]; then
+              gh pr comment "$num" --body "Windows 或 macOS 巡檢沒有通過，暫不合併。依規則要修正後兩版一起發布。" || true
+            fi
+          done < prs.txt
+          if [ "$merged" = 1 ]; then gh workflow run build.yml --ref main; fi
+
+  weekly:
+    name: Weekly compatibility check
+    needs: [obs, ndi, actions]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Rebuild and self-test main with the latest runtimes
+        run: |
+          # 不改程式，只用最新的 NDI Runtime、yt-dlp、Deno 與 GitHub 測試機重新編譯巡檢；這一步不發布
+          git fetch -q origin main
+          git push -q -f origin origin/main:refs/heads/weekly-check
+          gh workflow run build.yml --ref weekly-check
           run=""
           for i in $(seq 1 30); do
             sleep 10
-            run=$(gh run list --workflow build.yml --branch "$BRANCH" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
+            run=$(gh run list --workflow build.yml --branch weekly-check --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')
             [ -n "$run" ] && break
           done
-          echo "編譯：https://github.com/$GH_REPO/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
           gh run watch "$run" --interval 60 > /dev/null || true
           gate=$(gh run view "$run" --json jobs --jq '.jobs[] | select(.name == "Self-test gate") | .conclusion')
-          echo "巡檢結果：$gate" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "gate=$gate" >> "$GITHUB_OUTPUT"
-
-      - name: Publish, or wait for Meikou, or report a problem
-        if: steps.find.outputs.action == 'update'
-        env:
-          CURRENT: ${{ steps.find.outputs.current }}
-          LATEST: ${{ steps.find.outputs.latest }}
-          BRANCH: ${{ steps.find.outputs.branch }}
-          KIND: ${{ steps.find.outputs.kind }}
-          PR: ${{ steps.pr.outputs.pr }}
-          RUN: ${{ steps.build.outputs.run }}
-          GATE: ${{ steps.build.outputs.gate }}
-        run: |
-          runurl="https://github.com/$GH_REPO/actions/runs/$RUN"
-          compare="https://github.com/$GH_REPO/compare/main...$BRANCH"
-          if [ "$GATE" != success ]; then
-            msg="OBS 核心 $CURRENT → $LATEST：編譯或自動巡檢沒有通過，暫不發布，需要調整程式。
-          - 編譯與巡檢紀錄：$runurl
-          - 變更內容：$compare"
-            [ -n "$PR" ] && gh pr comment "$PR" --body "$msg"
-            gh issue create --title "OBS 核心 $LATEST 需要調整" --body "$msg"
-            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [ "$KIND" = patch ]; then
-            if [ -n "$PR" ]; then
-              gh pr merge "$PR" --squash --delete-branch
-            else
-              git fetch -q origin main
-              git checkout -q main && git pull -q origin main
-              git merge -q --no-edit "origin/$BRANCH" && git push -q origin main
-              git push -q origin --delete "$BRANCH"
-            fi
-            # 用 GitHub 內建權杖推上 main 不會自動觸發編譯，所以手動啟動發布
-            gh workflow run build.yml --ref main
-            echo "OBS 核心 $LATEST 巡檢全綠，已自動合併，正在發布新版。" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            msg="OBS 核心 $CURRENT → $LATEST：Windows 與 Mac 編譯成功、自動巡檢全部通過 ✅
-          這是小改版／大改版，請確認後按「Merge pull request」，合併後會自動編譯並發布新版。
-          - 編譯與巡檢紀錄：$runurl"
-            if [ -n "$PR" ]; then
-              gh pr comment "$PR" --body "$msg"
-            else
-              gh issue create --title "OBS 核心 $LATEST 已通過巡檢，等待合併" --body "$msg
-          - 合併：$compare（按「Create pull request」再按「Merge」）"
-            fi
-            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          url="https://github.com/$GH_REPO/actions/runs/$run"
+          echo "每週相容性檢查：$gate（$url）" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$gate" != success ]; then
+            gh issue create --title "需要修正：每週相容性檢查沒有通過（$(date +%F)）" --body "用最新的 NDI Runtime、yt-dlp、Deno 與 GitHub 測試機重新編譯巡檢，Windows 或 macOS 沒有通過。
+          依規則（CLAUDE.md 規則四），要盡快修正，兩版一起修、一起發布。
+          - 編譯與巡檢紀錄：$url"
           fi

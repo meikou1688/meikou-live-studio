@@ -3,6 +3,7 @@
 #include "Updater.hpp"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
@@ -206,6 +207,15 @@ bool IsPageUrl(const QString &url)
 	return true;
 }
 
+namespace {
+void Touch(const QString &path)
+{
+	QFile f(path);
+	if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		f.write(QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toUtf8());
+}
+} // namespace
+
 bool InstallToolsSync(QString &error, std::function<void(const QString &)> progress)
 {
 	auto say = [&](const QString &t) {
@@ -271,15 +281,52 @@ bool InstallToolsSync(QString &error, std::function<void(const QString &)> progr
 			return false;
 		}
 		QFile::setPermissions(DenoPath(), QFile::permissions(DenoPath()) | QFile::ExeOwner | QFile::ExeUser);
+		Touch(QDir(dir).filePath(QStringLiteral("deno.updated")));
 	}
 	blog(LOG_INFO, "Media tools ready in %s", dir.toUtf8().constData());
 	return true;
 }
 
+namespace {
+
+// 跟隨上游更新：yt-dlp 每 7 天更新一次，Deno 每 30 天換成官方最新版（下載後一樣核對 SHA-256）
+void RefreshToolsIfStale()
+{
+	const QString dir = ToolsDir();
+	const QDateTime now = QDateTime::currentDateTime();
+	const QFileInfo checked(QDir(dir).filePath(QStringLiteral("last-update-check.txt")));
+	if (checked.exists() && checked.lastModified().daysTo(now) < 7)
+		return;
+	QByteArray o, e;
+	blog(LOG_INFO, "Weekly media tool update: yt-dlp -U");
+	RunTool(YtDlpPath(), {QStringLiteral("-U")}, 180000, o, e);
+
+	const QFileInfo deno(QDir(dir).filePath(QStringLiteral("deno.updated")));
+	if (!deno.exists() || deno.lastModified().daysTo(now) >= 30) {
+		blog(LOG_INFO, "Refreshing Deno to the latest official release");
+		const QString old = DenoPath() + QStringLiteral(".old");
+		QFile::remove(old);
+		QFile::rename(DenoPath(), old);
+		QString err;
+		if (InstallToolsSync(err)) {
+			QFile::remove(old);
+		} else {
+			// 下載失敗就換回原本的，影片照樣能播
+			QFile::remove(DenoPath());
+			QFile::rename(old, DenoPath());
+			blog(LOG_WARNING, "Deno refresh failed: %s", err.toUtf8().constData());
+		}
+	}
+	Touch(checked.filePath());
+}
+
+} // namespace
+
 bool ResolveSync(const QString &pageUrl, ResolvedMedia &out, QString &error, int timeoutMs)
 {
 	if (!ToolsReady() && !InstallToolsSync(error))
 		return false;
+	RefreshToolsIfStale();
 	if (ResolveOnce(pageUrl, out, error, timeoutMs))
 		return true;
 	// 網站常常改版，失敗時先把 yt-dlp 更新到最新版再試一次
