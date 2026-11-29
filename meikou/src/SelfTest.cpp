@@ -9,6 +9,7 @@
 #include "NdiRuntime.hpp"
 #include "NdiSource.hpp"
 
+#include "AudioEffects.hpp"
 #include "Engine.hpp"
 #include "GraphicSource.hpp"
 #include "GraphicsRender.hpp"
@@ -27,7 +28,9 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QHostAddress>
+#include <QGroupBox>
 #include <QJsonArray>
+#include <QSpinBox>
 #include <QLabel>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1519,6 +1522,67 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				obs_source_set_enabled(tone->source, true);
 				const double back = measure();
 				rep.Check(QStringLiteral("重新開啟：恢復送出"), back > 0.2, QStringLiteral("RMS %1").arg(back, 0, 'f', 3));
+
+				// ---- 聲音效果：實際量播出音量
+				auto setFx = [&](fx::Audio k, bool on, std::initializer_list<std::pair<const char *, double>> vals) {
+					obs_data_t *st = obs_data_create();
+					for (const auto &kv : vals)
+						obs_data_set_double(st, kv.first, kv.second);
+					fx::Set(tone->source, k, on, st);
+					obs_data_release(st);
+				};
+				setFx(fx::Audio::Gain, true, {{"db", -6.0}});
+				const double g6 = measure();
+				rep.Check(QStringLiteral("效果「增益 −6 dB」：音量變一半"), g6 > back * 0.35 && g6 < back * 0.65,
+					  QStringLiteral("RMS %1 → %2").arg(back, 0, 'f', 3).arg(g6, 0, 'f', 3));
+				setFx(fx::Audio::Gain, false, {{"db", 0.0}});
+
+				setFx(fx::Audio::Limiter, true, {{"threshold", -12.0}});
+				const double lim = measure();
+				rep.Check(QStringLiteral("效果「限制器 −12 dB」：大聲的部分被壓住"), lim > 0.08 && lim < back * 0.7,
+					  QStringLiteral("RMS %1 → %2").arg(back, 0, 'f', 3).arg(lim, 0, 'f', 3));
+				setFx(fx::Audio::Limiter, false, {{"threshold", -6.0}});
+
+				setFx(fx::Audio::Compressor, true, {{"ratio", 20.0}, {"threshold", -30.0}, {"output_gain", 0.0}});
+				const double comp = measure();
+				rep.Check(QStringLiteral("效果「壓縮器」：超過門檻的聲音被壓低"), comp < back * 0.6,
+					  QStringLiteral("RMS %1 → %2").arg(back, 0, 'f', 3).arg(comp, 0, 'f', 3));
+				setFx(fx::Audio::Compressor, false, {{"ratio", 10.0}, {"threshold", -18.0}});
+
+				setFx(fx::Audio::Gate, true, {{"close_threshold", -3.0}, {"open_threshold", -2.0}});
+				const double gate = measure();
+				rep.Check(QStringLiteral("效果「噪音門」：低於門檻就關掉"), gate < 0.05,
+					  QStringLiteral("RMS %1").arg(gate, 0, 'f', 3));
+				setFx(fx::Audio::Gate, false, {{"close_threshold", -32.0}, {"open_threshold", -26.0}});
+
+				fx::Set(tone->source, fx::Audio::Denoise, true);
+				const double dn = measure();
+				rep.Check(QStringLiteral("效果「降噪」可以開啟（聲音正常、不當機）"), std::isfinite(dn) && dn < 1.0,
+					  QStringLiteral("RMS %1").arg(dn, 0, 'f', 3));
+
+				// 全部開啟時順序要固定：降噪 → 噪音門 → 增益 → 壓縮器 → 限制器
+				for (fx::Audio k : fx::kAllAudio)
+					fx::Set(tone->source, k, true);
+				std::vector<std::string> order;
+				obs_source_enum_filters(
+					tone->source,
+					[](obs_source_t *, obs_source_t *f, void *p) {
+						static_cast<std::vector<std::string> *>(p)->push_back(obs_source_get_name(f));
+					},
+					&order);
+				std::vector<std::string> expect;
+				for (fx::Audio k : fx::kAllAudio)
+					expect.push_back(fx::Info(k).name);
+				rep.Check(QStringLiteral("效果的順序固定（降噪→噪音門→增益→壓縮器→限制器）"), order == expect);
+				for (fx::Audio k : fx::kAllAudio)
+					fx::Set(tone->source, k, false);
+				const double clean = measure();
+				rep.Check(QStringLiteral("效果全部關閉：恢復原本音量"), clean > 0.2,
+					  QStringLiteral("RMS %1").arg(clean, 0, 'f', 3));
+
+				fx::SetSyncOffsetMs(tone->source, 300);
+				rep.Check(QStringLiteral("聲音延遲 300 ms"), fx::SyncOffsetMs(tone->source) == 300);
+				fx::SetSyncOffsetMs(tone->source, 0);
 			} else {
 				rep.Check(QStringLiteral("聲音有送到播出混音"), false, QStringLiteral("無法建立測試音源"));
 			}
@@ -1565,6 +1629,36 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				offBtn->click();
 				rep.Check(QStringLiteral("混音台「關閉」按鈕（關閉時其他按鍵停用）"),
 					  off1 && obs_source_enabled(desk->source) && muteBtn->isEnabled());
+
+				// 「效果」視窗：開限制器、設聲音延遲 120 ms（留著給「專案重新開啟」檢查）
+				QPushButton *fxBtn = nullptr;
+				for (QPushButton *b : strip->findChildren<QPushButton *>())
+					if (b->text().startsWith(QStringLiteral("效果")))
+						fxBtn = b;
+				QDialog *fxDlg = nullptr;
+				if (fxBtn) {
+					fxBtn->click();
+					pump(300);
+					for (QWidget *tw : QApplication::topLevelWidgets())
+						if (tw->objectName() == QLatin1String("audioFxDialog") && tw->isVisible())
+							fxDlg = qobject_cast<QDialog *>(tw);
+				}
+				QGroupBox *limBox = fxDlg ? fxDlg->findChild<QGroupBox *>(QStringLiteral("limiter")) : nullptr;
+				QSpinBox *syncBox = fxDlg ? fxDlg->findChild<QSpinBox *>(QStringLiteral("syncOffset")) : nullptr;
+				if (limBox && syncBox) {
+					limBox->setChecked(true);
+					syncBox->setValue(120);
+					pump(100);
+					rep.Check(QStringLiteral("「效果」視窗：勾選限制器立刻生效"),
+						  fx::Enabled(desk->source, fx::Audio::Limiter));
+					rep.Check(QStringLiteral("「效果」視窗：聲音延遲立刻生效"), fx::SyncOffsetMs(desk->source) == 120);
+					rep.Check(QStringLiteral("有效果時混音台按鈕會亮"), fxBtn->text() == QStringLiteral("效果●"));
+					fxDlg->close();
+					pump(200);
+				} else {
+					rep.Check(QStringLiteral("「效果」視窗"), false,
+						  fxBtn ? QStringLiteral("視窗沒有打開") : QStringLiteral("找不到「效果」按鈕"));
+				}
 			} else {
 				rep.Check(QStringLiteral("混音台按鈕"), false,
 					  QStringLiteral("找不到桌面音訊或按鈕（%1）").arg(desk ? QStringLiteral("按鈕") : QStringLiteral("音軌")));
@@ -1778,6 +1872,13 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		engine.LoadProjectJson(saved);
 		pump(800);
 		const QString after = NormalizedProject(engine.SaveProjectJson());
+		Input *deskAfter = nullptr;
+		for (const auto &in : engine.Inputs())
+			if (in->audioOnly && in->name == "桌面音訊")
+				deskAfter = in.get();
+		rep.Check(QStringLiteral("讀回後聲音效果與聲音延遲都還在"),
+			  deskAfter && fx::Enabled(deskAfter->source, fx::Audio::Limiter) &&
+				  fx::SyncOffsetMs(deskAfter->source) == 120);
 		rep.Check(QStringLiteral("讀回後場景、圖層位置、疊加、混音設定都一樣"), before == after && !before.isEmpty(),
 			  QStringLiteral("%1 個場景、%2 個疊加；%3").arg(scenesBefore).arg(overlaysBefore)
 				  .arg(before == after ? QStringLiteral("內容相同") : QStringLiteral("內容不同（%1 → %2 字）").arg(before.size()).arg(after.size())));

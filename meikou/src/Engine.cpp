@@ -1,5 +1,6 @@
 #include "Engine.hpp"
 
+#include "AudioEffects.hpp"
 #include "GraphicSource.hpp"
 #include "NdiOutput.hpp"
 #include "NdiRuntime.hpp"
@@ -1938,6 +1939,7 @@ std::string Engine::SaveProjectJson() const
 		obs_data_set_double(d, "volume", obs_source_get_volume(in->source));
 		obs_data_set_bool(d, "monitor", obs_source_get_monitoring_enabled(in->source));
 		obs_data_set_bool(d, "enabled", obs_source_enabled(in->source));
+		fx::SaveAudio(in->source, d); // 聲音效果與聲音延遲
 		obs_data_array_push_back(ins, d);
 		obs_data_release(d);
 	}
@@ -2038,6 +2040,7 @@ void Engine::LoadProjectJson(const std::string &json)
 						obs_source_set_monitoring_enabled(in->source, true);
 					if (obs_data_has_user_value(d, "enabled") && !obs_data_get_bool(d, "enabled"))
 						obs_source_set_enabled(in->source, false);
+					fx::LoadAudio(in->source, d);
 					if (in->wrap && layers && obs_data_array_count(layers) == 1) {
 						obs_data_t *l = obs_data_array_item(layers, 0);
 						auto items = SceneItems(in->wrap);

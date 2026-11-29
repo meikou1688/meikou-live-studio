@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDialog>
 #include <QWidget>
 
 #include <obs.h>
@@ -8,6 +9,11 @@
 #include <string>
 #include <vector>
 
+class QComboBox;
+class QDoubleSpinBox;
+class QGroupBox;
+class QPushButton;
+class QSpinBox;
 class QVBoxLayout;
 class QTimer;
 
@@ -29,6 +35,32 @@ private:
 	float l_ = -60.0f, r_ = -60.0f;
 };
 
+// 一軌聲音的效果設定（降噪、噪音門、增益、壓縮器、限制器、聲音延遲），改了立刻生效
+class AudioEffectsDialog : public QDialog {
+	Q_OBJECT
+public:
+	AudioEffectsDialog(obs_source_t *source, const QString &name, QWidget *parent = nullptr);
+	~AudioEffectsDialog() override;
+
+signals:
+	void Changed();
+
+private:
+	void Apply();
+	void Reload();
+	void UpdateEnabled();
+
+	obs_source_t *source_ = nullptr;
+	bool loading_ = false;
+	QGroupBox *boxes_[5] = {};
+	QComboBox *denoiseMethod_ = nullptr;
+	QSpinBox *denoiseLevel_ = nullptr;
+	QDoubleSpinBox *gateClose_ = nullptr, *gateOpen_ = nullptr, *gain_ = nullptr;
+	QDoubleSpinBox *compRatio_ = nullptr, *compThreshold_ = nullptr, *compGain_ = nullptr;
+	QDoubleSpinBox *limitThreshold_ = nullptr;
+	QSpinBox *sync_ = nullptr;
+};
+
 class MixerStrip : public QWidget {
 	Q_OBJECT
 public:
@@ -36,6 +68,7 @@ public:
 	~MixerStrip() override;
 	void Refresh();
 	obs_source_t *Source() const { return source_; }
+	void UpdateFxButton();
 
 private:
 	static void OnLevels(void *param, const float magnitude[MAX_AUDIO_CHANNELS],
@@ -45,6 +78,7 @@ private:
 	obs_volmeter_t *meter_ = nullptr;
 	obs_fader_t *fader_ = nullptr;
 	LevelMeter *levelWidget_ = nullptr;
+	QPushButton *fxBtn_ = nullptr;
 	std::atomic<float> peakL_{-60.0f}, peakR_{-60.0f};
 	float holdL_ = -60.0f, holdR_ = -60.0f;
 };

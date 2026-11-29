@@ -54,6 +54,8 @@ target_sources(
     src/PhoneDialog.hpp
     src/RemoteAccess.cpp
     src/RemoteAccess.hpp
+    src/AudioEffects.cpp
+    src/AudioEffects.hpp
     src/NdiRuntime.cpp
     src/NdiRuntime.hpp
     src/NdiSource.cpp
