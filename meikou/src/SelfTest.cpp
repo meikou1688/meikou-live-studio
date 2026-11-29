@@ -10,6 +10,8 @@
 #include "NdiSource.hpp"
 
 #include "AudioEffects.hpp"
+#include "VideoEffects.hpp"
+#include "VideoEffectsDialog.hpp"
 #include "Engine.hpp"
 #include "GraphicSource.hpp"
 #include "GraphicsRender.hpp"
@@ -772,6 +774,108 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	const QColor clockBg = grab.Average((int)cr.x0 + 30, (int)cr.y0 + 30, (int)cr.x1 - 30, (int)cr.y1 - 30);
 	rep.Check(QStringLiteral("時鐘真的出現在播出畫面"), clockBg.isValid() && !Near(clockBg, 255, 0, 0, 40), Rgb(clockBg));
 
+	// ------------------------------------------------ 畫面效果（實際看播出畫面的顏色）
+	rep.Section(QStringLiteral("畫面效果"));
+	{
+		Input *oldPgm = engine.Program(), *oldPvw = engine.Preview();
+		Input *green = AddColor(engine, "測試綠", 0xFF00FF00); // ABGR
+		engine.SetPreview(green);
+		engine.Cut();
+		const QColor g0 = waitColor(800, 400, 1100, 600, 0, 255, 0, 60);
+		rep.Check(QStringLiteral("播出畫面是綠色（測試準備）"), engine.Program() == green && Near(g0, 0, 255, 0), Rgb(g0));
+		if (green) {
+			obs_source_t *src = green->source;
+			auto setV = [&](fx::Video k, bool on, std::function<void(obs_data_t *)> fill) {
+				obs_data_t *st = obs_data_create();
+				if (fill)
+					fill(st);
+				fx::Set(src, k, on, st);
+				obs_data_release(st);
+			};
+			setV(fx::Video::ChromaKey, true, [](obs_data_t *st) { obs_data_set_string(st, "key_color_type", "green"); });
+			const QColor ck = waitColor(800, 400, 1100, 600, 0, 0, 0, 40);
+			rep.Check(QStringLiteral("綠幕去背：綠色變透明（露出底下的黑色）"), Near(ck, 0, 0, 0, 40), Rgb(ck));
+			setV(fx::Video::ChromaKey, false, nullptr);
+
+			setV(fx::Video::Color, true, [](obs_data_t *st) { obs_data_set_double(st, "saturation", -1.0); });
+			QColor gray;
+			waitFor([&] {
+				gray = grab.Average(800, 400, 1100, 600);
+				return std::abs(gray.red() - gray.green()) < 30 && std::abs(gray.green() - gray.blue()) < 30;
+			}, 3000);
+			rep.Check(QStringLiteral("色彩校正：飽和度 −1 變成灰階"),
+				  std::abs(gray.red() - gray.green()) < 30 && std::abs(gray.green() - gray.blue()) < 30 && gray.green() > 40,
+				  Rgb(gray));
+			setV(fx::Video::Color, false, nullptr);
+
+			std::string invert;
+			for (const auto &l : fx::BundledLuts())
+				if (l.name == "invert")
+					invert = l.path;
+			rep.Check(QStringLiteral("找到 OBS 附的 LUT 調色檔"), !invert.empty(),
+				  QStringLiteral("%1 個").arg(fx::BundledLuts().size()));
+			if (!invert.empty()) {
+				setV(fx::Video::Lut, true, [&](obs_data_t *st) {
+					obs_data_set_string(st, "image_path", invert.c_str());
+					obs_data_set_double(st, "clut_amount", 1.0);
+				});
+				const QColor inv = waitColor(800, 400, 1100, 600, 255, 0, 255, 70);
+				rep.Check(QStringLiteral("LUT 套色（反相）：綠色變洋紅色"), Near(inv, 255, 0, 255, 70), Rgb(inv));
+				setV(fx::Video::Lut, false, nullptr);
+			}
+
+			setV(fx::Video::Crop, true, [](obs_data_t *st) {
+				obs_data_set_bool(st, "relative", true);
+				obs_data_set_int(st, "right", 960);
+			});
+			const bool cropped = waitFor([&] { return obs_source_get_width(src) == 960; }, 3000);
+			rep.Check(QStringLiteral("裁切：右邊切掉 960 px"), cropped, QStringLiteral("寬 %1").arg(obs_source_get_width(src)));
+			setV(fx::Video::Crop, false, nullptr);
+			waitFor([&] { return obs_source_get_width(src) == 1920; }, 3000);
+
+			setV(fx::Video::Sharpen, true, [](obs_data_t *st) { obs_data_set_double(st, "sharpness", 0.3); });
+			setV(fx::Video::Delay, true, [](obs_data_t *st) { obs_data_set_int(st, "delay_ms", 200); });
+			const QColor sd = waitColor(800, 400, 1100, 600, 0, 255, 0, 70);
+			rep.Check(QStringLiteral("銳化與畫面延遲：畫面正常、不當機"), Near(sd, 0, 255, 0, 70), Rgb(sd));
+
+			// 全部開啟時處理順序固定：裁切 → 去背 → 色彩 → LUT → 銳化 → 延遲
+			for (fx::Video k : fx::kAllVideo)
+				fx::Set(src, k, true);
+			std::vector<std::string> order;
+			obs_source_enum_filters(
+				src, [](obs_source_t *, obs_source_t *f, void *p) {
+					static_cast<std::vector<std::string> *>(p)->push_back(obs_source_get_name(f));
+				},
+				&order);
+			std::vector<std::string> expect;
+			for (fx::Video k : fx::kAllVideo)
+				expect.push_back(fx::Info(k).name);
+			rep.Check(QStringLiteral("畫面效果的順序固定（裁切→去背→色彩→LUT→銳化→延遲）"), order == expect);
+			for (fx::Video k : fx::kAllVideo)
+				fx::Set(src, k, false);
+			const QColor back = waitColor(800, 400, 1100, 600, 0, 255, 0, 60);
+			rep.Check(QStringLiteral("畫面效果全部關閉：恢復原本畫面"), Near(back, 0, 255, 0), Rgb(back));
+
+			// 存檔與讀回：畫面效果寫進專案
+			fx::Set(src, fx::Video::Color, true);
+			obs_data_t *d = obs_data_create();
+			fx::SaveVideo(src, d);
+			fx::Set(src, fx::Video::Color, false);
+			fx::LoadVideo(src, d);
+			obs_data_release(d);
+			rep.Check(QStringLiteral("畫面效果存進專案、讀回後還在"), fx::Enabled(src, fx::Video::Color));
+			fx::Set(src, fx::Video::Color, false);
+		}
+		if (oldPgm) {
+			engine.SetPreview(oldPgm);
+			engine.Cut();
+		}
+		engine.SetPreview(oldPvw);
+		if (green)
+			engine.RemoveInput(green->uid);
+		pump(300);
+	}
+
 	// 繪圖效能（雲端測試機沒有實體顯示卡，只當參考）
 	{
 		const uint32_t total = obs_get_total_frames(), lagged = obs_get_lagged_frames();
@@ -897,12 +1001,16 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			std::string de;
 			const bool dok = engine.StartStreaming(dcfg, de);
 			const uint32_t delay = dok && engine.Targets()[0].output ? obs_output_get_active_delay(engine.Targets()[0].output) : 0;
-			const bool flowing = dok && waitFor([&] {
+			// 有延遲時，要等延遲時間過了才真正連線送出（libobs 那時才發出 started）
+			const bool dStarted = dok && waitFor([&] { return eventSeen(0, "started"); }, 20000);
+			const bool flowing = dStarted && waitFor([&] {
 				engine.QueryStats();
 				return engine.Targets()[0].frames > 30;
-			}, 15000);
+			}, 30000);
 			rep.Check(QStringLiteral("推流延遲 2 秒：設定生效、資料照樣送出"), dok && delay == 2 && flowing,
-				  QStringLiteral("延遲 %1 秒，已送出 %2 幀%3").arg(delay).arg(engine.Targets()[0].frames)
+				  QStringLiteral("延遲 %1 秒，%2，已送出 %3 幀%4").arg(delay)
+					  .arg(dStarted ? QStringLiteral("已連線") : QStringLiteral("沒有連線"))
+					  .arg(engine.Targets()[0].frames)
 					  .arg(de.empty() ? QString() : QStringLiteral("；") + QString::fromStdString(de)));
 			engine.StopStreaming();
 			waitFor([&] { return !engine.Streaming(); }, 20000);
@@ -936,6 +1044,7 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		obs_data_set_string(rs, "input", ("srt://0.0.0.0:" + std::to_string(port) + "?mode=listener&latency=200000").c_str());
 		obs_data_set_string(rs, "input_format", "mpegts");
 		obs_data_set_bool(rs, "close_when_inactive", false);
+		obs_data_set_bool(rs, "restart_on_activate", false); // 一建立就開始收（不要等送出）
 		obs_data_set_int(rs, "reconnect_delay_sec", 1);
 		Input *rx = engine.AddInput("ffmpeg_source", "SRT 接收（巡檢）", rs);
 		obs_data_release(rs);
@@ -1596,6 +1705,39 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				pump(100);
 			} else {
 				rep.Check(QStringLiteral("快捷鍵（找不到可以放到預覽的場景）"), false, QString(), true);
+			}
+		}
+
+		// ------------------------------------------------ 畫面效果視窗
+		{
+			Input *vin = nullptr;
+			for (Input *in : engine.VideoInputs())
+				if (!in->isScene && !in->audioOnly) {
+					vin = in;
+					break;
+				}
+			if (vin) {
+				window->OpenVideoEffects(vin->uid);
+				pump(300);
+				QDialog *vd = nullptr;
+				for (QWidget *tw : QApplication::topLevelWidgets())
+					if (tw->objectName() == QLatin1String("videoFxDialog") && tw->isVisible())
+						vd = qobject_cast<QDialog *>(tw);
+				QGroupBox *cb = vd ? vd->findChild<QGroupBox *>(QStringLiteral("color")) : nullptr;
+				if (cb) {
+					cb->setChecked(true);
+					pump(100);
+					const bool on = fx::Enabled(vin->source, fx::Video::Color);
+					cb->setChecked(false);
+					pump(100);
+					rep.Check(QStringLiteral("「畫面效果」視窗：勾選立刻生效、取消就關閉"),
+						  on && !fx::Enabled(vin->source, fx::Video::Color));
+				} else {
+					rep.Check(QStringLiteral("「畫面效果」視窗"), false, QStringLiteral("視窗沒有打開"));
+				}
+				if (vd)
+					vd->close();
+				pump(200);
 			}
 		}
 

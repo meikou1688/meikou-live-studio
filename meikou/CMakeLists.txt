@@ -56,6 +56,10 @@ target_sources(
     src/RemoteAccess.hpp
     src/AudioEffects.cpp
     src/AudioEffects.hpp
+    src/VideoEffects.cpp
+    src/VideoEffects.hpp
+    src/VideoEffectsDialog.cpp
+    src/VideoEffectsDialog.hpp
     src/NdiRuntime.cpp
     src/NdiRuntime.hpp
     src/NdiSource.cpp

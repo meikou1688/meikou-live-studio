@@ -2,6 +2,8 @@
 #include "FlowLayout.hpp"
 #include "MediaControl.hpp"
 #include "NdiRuntime.hpp"
+#include "VideoEffects.hpp"
+#include "VideoEffectsDialog.hpp"
 #include "NdiSource.hpp"
 #include "NetMedia.hpp"
 
@@ -249,6 +251,7 @@ MainWindow::MainWindow(Engine &engine, const QString &projectPath, QWidget *pare
 	auto *tabs = new QTabWidget;
 	tabs->setMinimumWidth(340);
 	mixer_ = new AudioMixer(engine_);
+	connect(mixer_, &AudioMixer::Changed, this, [this] { ScheduleSave(); });
 	// 每個分頁都能捲動：螢幕較矮時不會被擠扁
 	auto scrollable = [](QWidget *page) {
 		MakeShrinkable(page);
@@ -1120,6 +1123,15 @@ void MainWindow::ShowLayerMenu(QWidget *anchor, const QPoint &pos, const LayerIn
 	m.addSection(Q(layer.name));
 	QAction *edit = m.addAction(layer.isOverlay ? QStringLiteral("編輯設計…") : QStringLiteral("訊號源設定…"));
 	QAction *reset = m.addAction(layer.isOverlay ? QStringLiteral("回到預設位置") : QStringLiteral("填滿畫面"));
+	QAction *vfx = nullptr;
+	if (!layer.isOverlay) {
+		Input *src = engine_.FindInput(layer.uid);
+		if (src && !src->audioOnly && !src->isScene) {
+			vfx = m.addAction(fx::AnyVideoActive(src->source) ? QStringLiteral("畫面效果…（使用中）")
+									 : QStringLiteral("畫面效果…"));
+			vfx->setToolTip(QStringLiteral("裁切、綠幕去背、色彩校正、LUT 套色、銳化、畫面延遲"));
+		}
+	}
 	m.addSeparator();
 	QAction *top = m.addAction(QStringLiteral("移到最上層"));
 	QAction *bottom = m.addAction(QStringLiteral("移到最下層"));
@@ -1129,11 +1141,13 @@ void MainWindow::ShowLayerMenu(QWidget *anchor, const QPoint &pos, const LayerIn
 	const int64_t id = layer.id;
 	const std::string uid = layer.uid;
 	const bool isOverlay = layer.isOverlay;
-	QTimer::singleShot(0, this, [this, chosen, edit, reset, top, bottom, remove, id, uid, isOverlay] {
+	QTimer::singleShot(0, this, [this, chosen, edit, reset, vfx, top, bottom, remove, id, uid, isOverlay] {
 		Input *scene = CurrentScene();
 		if (!chosen || !scene)
 			return;
-		if (chosen == edit)
+		if (vfx && chosen == vfx)
+			OpenVideoEffects(uid);
+		else if (chosen == edit)
 			isOverlay ? EditOverlay(uid) : EditSource(uid);
 		else if (chosen == reset)
 			engine_.LayerResetIn(scene, id);
@@ -1647,6 +1661,16 @@ void MainWindow::UpdatePhoneButton()
 		return;
 	const int n = phone_->ConnectedCount();
 	phoneBtn_->setText(n > 0 ? QStringLiteral("手機攝影機（%1 台連線）").arg(n) : QStringLiteral("手機攝影機"));
+}
+
+void MainWindow::OpenVideoEffects(const std::string &uid)
+{
+	Input *in = engine_.FindInput(uid);
+	if (!in || in->audioOnly)
+		return;
+	auto *dlg = new VideoEffectsDialog(in->source, Q(in->name), this);
+	connect(dlg, &VideoEffectsDialog::Changed, this, [this] { ScheduleSave(); });
+	dlg->show();
 }
 
 void MainWindow::EditSource(const std::string &uid)

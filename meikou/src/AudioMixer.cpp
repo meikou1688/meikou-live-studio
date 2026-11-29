@@ -309,7 +309,10 @@ MixerStrip::MixerStrip(obs_source_t *source, const QString &name, bool followsVi
 	fxBtn_->setToolTip(QStringLiteral("降噪、噪音門、增益、壓縮器、限制器、聲音延遲"));
 	connect(fxBtn_, &QPushButton::clicked, this, [this, name] {
 		auto *dlg = new AudioEffectsDialog(source_, name, window());
-		connect(dlg, &AudioEffectsDialog::Changed, this, &MixerStrip::UpdateFxButton);
+		connect(dlg, &AudioEffectsDialog::Changed, this, [this] {
+			UpdateFxButton();
+			emit EffectsChanged();
+		});
 		dlg->show();
 	});
 	UpdateFxButton();
@@ -435,6 +438,7 @@ void AudioMixer::Rebuild()
 		if (!engine_.HasAudio(in.get()))
 			continue;
 		auto *strip = new MixerStrip(in->source, Q(in->name), !in->audioOnly);
+		connect(strip, &MixerStrip::EffectsChanged, this, &AudioMixer::Changed);
 		list_->insertWidget(pos++, strip);
 		strips_.push_back(strip);
 	}

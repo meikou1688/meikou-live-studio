@@ -70,6 +70,11 @@ public:
 	obs_source_t *Source() const { return source_; }
 	void UpdateFxButton();
 
+signals:
+	void EffectsChanged();
+
+public:
+
 private:
 	static void OnLevels(void *param, const float magnitude[MAX_AUDIO_CHANNELS],
 			     const float peak[MAX_AUDIO_CHANNELS], const float inputPeak[MAX_AUDIO_CHANNELS]);
@@ -88,6 +93,9 @@ class AudioMixer : public QWidget {
 public:
 	explicit AudioMixer(Engine &engine, QWidget *parent = nullptr);
 	void Rebuild();
+
+signals:
+	void Changed(); // 聲音效果改了（要存專案）
 
 private:
 	Engine &engine_;

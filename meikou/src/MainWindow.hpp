@@ -92,6 +92,9 @@ private:
 	void ToggleStream();
 	void ToggleRecord();
 	void ApplyNdiOutput(bool showErrors);
+public:
+	void OpenVideoEffects(const std::string &uid); // 巡檢也會用
+private:
 	void UpdateNdiStatus();
 	bool EnsureNdiRuntime(); // 沒裝 NDI Runtime 時提示並可開啟官方下載頁
 	QString PickNdiSource(const QString &current);
