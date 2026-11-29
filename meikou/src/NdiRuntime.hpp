@@ -3,6 +3,9 @@
 // NDI：在執行時載入使用者自己安裝的 NDI Runtime（官方免費元件）。
 // 程式本身不附 NDI 函式庫；沒裝時 NDI 功能關閉，其他功能照常。
 
+#include <cstddef> // NDI 標頭用到 NULL，要先載入
+#include <cstdint>
+
 #include "third_party/ndi/Processing.NDI.Lib.h"
 
 #include <string>
