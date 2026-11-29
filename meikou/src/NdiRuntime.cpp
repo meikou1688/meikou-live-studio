@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -34,6 +35,7 @@ std::thread gFindThread;
 std::atomic<bool> gFindStop{false};
 bool gFindStarted = false;
 std::vector<std::string> gSources;
+std::vector<std::pair<std::string, std::string>> gUrls; // 名稱 → 位址
 
 #ifdef _WIN32
 std::wstring Widen(const std::string &s)
@@ -195,12 +197,18 @@ void FindLoop()
 		uint32_t n = 0;
 		const NDIlib_source_t *src = lib->find_get_current_sources(finder, &n);
 		std::vector<std::string> names;
-		for (uint32_t i = 0; i < n; i++)
-			if (src[i].p_ndi_name && *src[i].p_ndi_name)
-				names.emplace_back(src[i].p_ndi_name);
+		std::vector<std::pair<std::string, std::string>> urls;
+		for (uint32_t i = 0; i < n; i++) {
+			if (!src[i].p_ndi_name || !*src[i].p_ndi_name)
+				continue;
+			names.emplace_back(src[i].p_ndi_name);
+			if (src[i].p_url_address && *src[i].p_url_address)
+				urls.emplace_back(src[i].p_ndi_name, src[i].p_url_address);
+		}
 		{
 			std::lock_guard<std::mutex> lock(gFindMutex);
 			gSources.swap(names);
+			gUrls.swap(urls);
 		}
 		gFindCv.notify_all();
 	}
@@ -255,6 +263,16 @@ std::vector<std::string> Sources()
 	EnsureFinder();
 	std::lock_guard<std::mutex> lock(gFindMutex);
 	return gSources;
+}
+
+std::string UrlFor(const std::string &name)
+{
+	EnsureFinder();
+	std::lock_guard<std::mutex> lock(gFindMutex);
+	for (const auto &u : gUrls)
+		if (u.first == name)
+			return u.second;
+	return std::string();
 }
 
 std::string WaitForSourceNamed(const std::string &outputName, int timeoutMs)

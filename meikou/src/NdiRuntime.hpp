@@ -30,6 +30,8 @@ std::string LoadedPath();   // 實際載入的檔案
 // 區網裡找得到的 NDI 來源名稱（「電腦名稱 (來源名稱)」）。
 // 第一次呼叫會在背景開始搜尋，之後持續更新；名單剛開始可能是空的。
 std::vector<std::string> Sources();
+// 搜尋到的來源位址（「IP:埠」）；還沒找到回傳空字串。直接用位址連線，不必再靠區網廣播找一次
+std::string UrlFor(const std::string &name);
 // 等到名單裡出現「任何電腦 (outputName)」這個來源，回傳完整名稱；找不到回傳空字串。給巡檢用
 std::string WaitForSourceNamed(const std::string &outputName, int timeoutMs);
 

@@ -124,8 +124,10 @@ void ReceiveLoop(NdiSrc *s)
 
 	NDIlib_recv_instance_t recv = nullptr;
 	uint64_t gen = ~0ull;
-	std::string name;
+	std::string name, url;
 	bool low = false;
+	uint64_t lastUrlCheck = 0;
+	ndi::Sources(); // 確保背景搜尋已經開始，才查得到來源位址
 
 	while (!s->stop) {
 		bool changed = false;
@@ -138,7 +140,18 @@ void ReceiveLoop(NdiSrc *s)
 				changed = true;
 			}
 		}
+		// 還沒連上時，每 2 秒看一次搜尋到的位址；位址出現或改變就直接用位址重新連線
+		if (!changed && !name.empty() && !s->connected) {
+			const uint64_t now = os_gettime_ns();
+			if (now - lastUrlCheck > 2000000000ull) {
+				lastUrlCheck = now;
+				const std::string u = ndi::UrlFor(name);
+				if (!u.empty() && u != url)
+					changed = true;
+			}
+		}
 		if (changed) {
+			url = name.empty() ? std::string() : ndi::UrlFor(name);
 			if (recv) {
 				lib->recv_destroy(recv);
 				recv = nullptr;
@@ -148,14 +161,14 @@ void ReceiveLoop(NdiSrc *s)
 			if (!name.empty()) {
 				NDIlib_recv_create_v3_t c;
 				c.source_to_connect_to.p_ndi_name = name.c_str();
-				c.source_to_connect_to.p_url_address = nullptr;
+				c.source_to_connect_to.p_url_address = url.empty() ? nullptr : url.c_str();
 				c.color_format = NDIlib_recv_color_format_UYVY_BGRA;
 				c.bandwidth = low ? NDIlib_recv_bandwidth_lowest : NDIlib_recv_bandwidth_highest;
 				c.allow_video_fields = false;
 				c.p_ndi_recv_name = "Meikou Live Studio";
 				recv = lib->recv_create_v3(&c);
-				blog(recv ? LOG_INFO : LOG_WARNING, "[NDI] receive '%s': %s", name.c_str(),
-				     recv ? "connecting" : "recv_create failed");
+				blog(recv ? LOG_INFO : LOG_WARNING, "[NDI] receive '%s' (%s): %s", name.c_str(),
+				     url.empty() ? "by name" : url.c_str(), recv ? "connecting" : "recv_create failed");
 			}
 		}
 		if (!recv) {
