@@ -210,6 +210,13 @@ jobs:
           Stop-Process $sink -ErrorAction SilentlyContinue
           Copy-Item "$env:TEMP\meikou-selftest\logs\*" $st -ErrorAction SilentlyContinue
           if (Test-Path "$st\report.json") { Get-Content "$st\report.json" -Encoding UTF8 } else { Write-Host 'no report' }
+          # 程式的紀錄檔（當機或沒有報告時看最後發生什麼事），也一起放進巡檢結果
+          $log = Get-ChildItem (Join-Path $env:TEMP 'meikou-selftest\logs') -Filter '*.txt' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($log) {
+            Copy-Item $log.FullName "$st\selftest-log.txt" -Force
+            Write-Host "---- last 120 log lines ($($log.Name)) ----"
+            Get-Content $log.FullName -Encoding UTF8 -Tail 120
+          }
           if (Test-Path "$st\rtmp_sink.json") { Get-Content "$st\rtmp_sink.json" -Encoding UTF8 }
           # 解除安裝：程式資料夾、捷徑、登錄都要清乾淨
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Meikou Live Studio 2'

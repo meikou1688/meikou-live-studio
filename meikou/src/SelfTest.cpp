@@ -1060,10 +1060,13 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			// 有延遲時，要等延遲時間過了才真正連線送出（libobs 那時才發出 started）
 			const bool dStarted = dok && waitFor([&] { return eventSeen(0, "started"); }, 20000);
 			const uint64_t t0 = os_gettime_ns();
+			// 有延遲時，輸出是從播到一半才開始收：要等下一個關鍵幀（2 秒一個「編碼畫面」）才送得出去。
+			// 沒有顯示卡的雲端 Mac 每秒只編得出 1～2 格，關鍵幀可能要等幾十秒，所以這裡最多等 60 秒、有送出就算數
 			const bool flowing = dStarted && waitFor([&] {
-				engine.QueryStats();
-				return engine.Targets()[0].frames > 30;
-			}, 30000);
+				obs_output_t *o = engine.Targets()[0].output;
+				return o && obs_output_get_total_frames(o) > 0;
+			}, 60000);
+			engine.QueryStats();
 			const double secs = (os_gettime_ns() - t0) / 1e9;
 			blog(LOG_INFO, "[selftest] delayed stream: %d frames in %.1f s, %llu bytes", engine.Targets()[0].frames, secs,
 			     (unsigned long long)(engine.Targets()[0].output ? obs_output_get_total_bytes(engine.Targets()[0].output) : 0));
