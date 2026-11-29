@@ -305,6 +305,8 @@ void ShowAboutDialog(QWidget *parent)
 				   "<p>版本 %1<br>OBS 核心 %2<br>%3 %4</p>"
 				   "<p>免費、開放原始碼（GPL-2.0-or-later）。本程式以 OBS Studio 的 libobs 為核心，"
 				   "不是 OBS 官方產品。</p>"
+				   "<p>NDI® 是 Vizrt NDI AB 的註冊商標，<a href=\"https://ndi.video/\">ndi.video</a>。"
+				   "NDI 功能使用使用者自行安裝的 NDI Runtime。</p>"
 				   "<p><a href=\"%5\">%5</a></p>")
 			    .arg(Ver(), QString::fromUtf8(obs_get_version_string()), QSysInfo::prettyProductName(),
 				 QSysInfo::currentCpuArchitecture(), QString::fromLatin1(kRepoUrl)));

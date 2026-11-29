@@ -1,6 +1,9 @@
 #include "Engine.hpp"
 
 #include "GraphicSource.hpp"
+#include "NdiOutput.hpp"
+#include "NdiRuntime.hpp"
+#include "NdiSource.hpp"
 #include "Platform.hpp"
 
 #include <graphics/matrix4.h>
@@ -231,6 +234,8 @@ bool Engine::Startup(const std::string &configDir, int fpsNum, int fpsDen, std::
 		return false;
 	}
 	RegisterGraphicSource();
+	RegisterNdiSource();
+	RegisterNdiOutput();
 	started_ = true;
 	blog(LOG_INFO, "Meikou Live Studio %s, libobs %s", MEIKOU_VERSION, obs_get_version_string());
 
@@ -278,6 +283,11 @@ bool Engine::ResetVideo(int fpsNum, int fpsDen, std::string &error)
 		error = "推流或錄影中不能變更幀率";
 		return false;
 	}
+	// NDI 輸出開著時先暫停，換好幀率再自動接上
+	const bool ndiWasOn = NdiOutputActive();
+	if (ndiWasOn)
+		StopNdiOutputNow();
+
 	struct obs_video_info ovi = {};
 	ovi.graphics_module = platform::kGraphicsModule;
 	ovi.fps_num = (uint32_t)fpsNum;
@@ -301,9 +311,18 @@ bool Engine::ResetVideo(int fpsNum, int fpsDen, std::string &error)
 			error = "推流或錄影中不能變更幀率";
 		else
 			error = "畫面引擎初始化失敗（代碼 " + std::to_string(rv) + "）";
+		if (ndiWasOn) {
+			std::string ignored;
+			StartNdiOutput(ndiName_, ignored);
+		}
 		return false;
 	}
 	blog(LOG_INFO, "Video reset: 1920x1080 @ %d/%d", fpsNum, fpsDen);
+	if (ndiWasOn) {
+		std::string ndiErr;
+		if (!StartNdiOutput(ndiName_, ndiErr))
+			blog(LOG_WARNING, "[NDI] restart after video reset failed: %s", ndiErr.c_str());
+	}
 	return true;
 }
 
@@ -312,6 +331,7 @@ void Engine::Shutdown()
 	if (!started_)
 		return;
 
+	StopNdiOutputNow();
 	for (auto &t : targets_) {
 		if (t.output && obs_output_active(t.output))
 			obs_output_force_stop(t.output);
@@ -389,7 +409,75 @@ void Engine::Shutdown()
 	}
 
 	obs_shutdown();
+	ndi::Shutdown(); // 所有 NDI 來源與輸出都已經釋放
 	started_ = false;
+}
+
+bool Engine::StartNdiOutput(const std::string &name, std::string &error)
+{
+	if (!started_) {
+		error = "引擎還沒啟動";
+		return false;
+	}
+	if (!ndi::Available()) {
+		error = ndi::LoadError();
+		return false;
+	}
+	const std::string useName = name.empty() ? std::string("Meikou Live Studio") : name;
+	if (ndiOutput_ && obs_output_active(ndiOutput_) && useName == ndiName_)
+		return true;
+	StopNdiOutputNow();
+	ndiName_ = useName;
+
+	obs_data_t *s = obs_data_create();
+	obs_data_set_string(s, "ndi_name", ndiName_.c_str());
+	ndiOutput_ = obs_output_create(kNdiOutputId, "Meikou NDI", s, nullptr);
+	obs_data_release(s);
+	if (!ndiOutput_) {
+		error = "無法建立 NDI 輸出";
+		return false;
+	}
+	obs_output_set_media(ndiOutput_, obs_get_video(), obs_get_audio());
+	obs_output_set_mixers(ndiOutput_, 1); // 第一軌＝播出混音
+	if (!obs_output_start(ndiOutput_)) {
+		const char *e = obs_output_get_last_error(ndiOutput_);
+		error = (e && *e) ? e : "NDI 輸出啟動失敗";
+		obs_output_release(ndiOutput_);
+		ndiOutput_ = nullptr;
+		return false;
+	}
+	return true;
+}
+
+void Engine::StopNdiOutput()
+{
+	StopNdiOutputNow();
+}
+
+void Engine::StopNdiOutputNow()
+{
+	if (!ndiOutput_)
+		return;
+	if (obs_output_active(ndiOutput_)) {
+		obs_output_stop(ndiOutput_);
+		// 等資料擷取真的停下來（最多 3 秒），才能釋放或重設畫面
+		for (int i = 0; i < 300 && obs_output_active(ndiOutput_); i++)
+			os_sleep_ms(10);
+		if (obs_output_active(ndiOutput_))
+			obs_output_force_stop(ndiOutput_);
+	}
+	obs_output_release(ndiOutput_);
+	ndiOutput_ = nullptr;
+}
+
+bool Engine::NdiOutputActive() const
+{
+	return ndiOutput_ && obs_output_active(ndiOutput_);
+}
+
+uint64_t Engine::NdiOutputFrameCount() const
+{
+	return NdiOutputFrames(ndiOutput_);
 }
 
 bool Engine::OutputsActive() const

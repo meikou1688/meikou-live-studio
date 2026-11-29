@@ -120,6 +120,26 @@ jobs:
           path: out/*
           retention-days: 14
 
+      - name: Install NDI Runtime (official, for the NDI self test)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          # 只在 CI 的機器上安裝 NDI 官方元件，用來巡檢 NDI 收送；安裝檔不會放進我們的程式
+          $f = Join-Path $env:RUNNER_TEMP 'ndi-runtime.exe'
+          Invoke-WebRequest -Uri 'https://ndi.link/NDIRedistV6' -OutFile $f -UseBasicParsing
+          $sig = Get-AuthenticodeSignature $f
+          Write-Host "signature: $($sig.Status) / $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'NDI|Vizrt|NewTek') { throw 'NDI installer signature check failed' }
+          $p = Start-Process $f -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'NDI installer timeout' }
+          Write-Host "installer exit: $($p.ExitCode)"
+          $dir = [Environment]::GetEnvironmentVariable('NDI_RUNTIME_DIR_V6', 'Machine')
+          Write-Host "NDI_RUNTIME_DIR_V6=$dir"
+          if ($dir -and (Test-Path (Join-Path $dir 'Processing.NDI.Lib.x64.dll'))) {
+            "NDI_RUNTIME_DIR_V6=$dir" >> $env:GITHUB_ENV
+            "MEIKOU_REQUIRE_NDI=1" >> $env:GITHUB_ENV
+          }
+
       - name: Self test（自動巡檢）
         continue-on-error: true
         run: |
@@ -250,6 +270,26 @@ jobs:
           name: macos
           path: out/*
           retention-days: 14
+
+      - name: Install NDI Runtime (official, for the NDI self test)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          # 只在 CI 的機器上安裝 NDI 官方元件，用來巡檢 NDI 收送；安裝檔不會放進我們的程式
+          f="${RUNNER_TEMP}/ndi-runtime"
+          curl -fsSL -o "${f}" https://ndi.link/NDIRedistV6Apple
+          file "${f}"
+          pkg="${f}"
+          if file "${f}" | grep -qiE "zlib|bzip2|disk image|Apple Driver Map"; then
+            hdiutil attach -nobrowse -mountpoint "${RUNNER_TEMP}/ndimnt" "${f}"
+            pkg=$(find "${RUNNER_TEMP}/ndimnt" -maxdepth 2 -name '*.pkg' | head -n 1)
+          fi
+          pkgutil --check-signature "${pkg}" | tee "${RUNNER_TEMP}/ndisig.txt"
+          grep -q "signed by a developer certificate issued by Apple" "${RUNNER_TEMP}/ndisig.txt"
+          grep -qiE "NDI|Vizrt|NewTek" "${RUNNER_TEMP}/ndisig.txt"
+          sudo installer -pkg "${pkg}" -target /
+          ls -la /usr/local/lib/libndi* || true
+          if [ -e /usr/local/lib/libndi.dylib ]; then echo "MEIKOU_REQUIRE_NDI=1" >> "${GITHUB_ENV}"; fi
 
       - name: Self test（自動巡檢）
         continue-on-error: true

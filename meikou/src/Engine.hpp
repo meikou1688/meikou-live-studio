@@ -203,6 +203,13 @@ public:
 	bool StartRecording(const EncodeConfig &cfg, const std::string &path, std::string &error);
 	void StopRecording();
 	bool Recording() const;
+
+	// ---------- NDI 輸出（把播出畫面送到區網） ----------
+	bool StartNdiOutput(const std::string &name, std::string &error);
+	void StopNdiOutput();
+	bool NdiOutputActive() const;
+	uint64_t NdiOutputFrameCount() const;
+	const std::string &NdiOutputName() const { return ndiName_; }
 	std::string RecordingPath() const { return recordPath_; }
 	Stats QueryStats();
 
@@ -256,9 +263,12 @@ private:
 	obs_encoder_t *videoEncoder_ = nullptr;
 	obs_encoder_t *audioEncoder_ = nullptr;
 	obs_output_t *recordOutput_ = nullptr;
+	obs_output_t *ndiOutput_ = nullptr;
+	std::string ndiName_;
 	std::atomic<bool> recordRunning_{false};
 	uint64_t recordStopRequestNs_ = 0;
 	void ForceStopStuckOutputs();
+	void StopNdiOutputNow();
 	std::string recordPath_;
 	uint64_t recordStart_ = 0;
 	uint64_t streamStart_ = 0;

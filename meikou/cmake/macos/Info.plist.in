@@ -8,6 +8,10 @@
 	<true/>
 	<key>LSAppNapIsDisabled</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ndi._tcp</string>
+	</array>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.video</string>
 </dict>

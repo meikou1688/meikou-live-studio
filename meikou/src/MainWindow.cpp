@@ -1,6 +1,8 @@
 #include "MainWindow.hpp"
 #include "FlowLayout.hpp"
 #include "MediaControl.hpp"
+#include "NdiRuntime.hpp"
+#include "NdiSource.hpp"
 #include "NetMedia.hpp"
 
 #include "AudioMixer.hpp"
@@ -583,6 +585,7 @@ QWidget *MainWindow::BuildSwitcher()
 		{"遊戲擷取", "game"},
 		{"網路影片（RTMP／SRT／RTSP／HLS／網址）", "url"},
 		{"手機攝影機（Meikou Live Mobile）", "phone"},
+		{"NDI 訊號源（區網）", "ndi"},
 		{"影片／音樂檔案", "media"},
 		{"圖片", "image"},
 		{"純色", "color"},
@@ -837,8 +840,157 @@ QWidget *MainWindow::BuildOutputTab()
 		QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
 	});
 	v->addWidget(recDir);
+
+	auto *ng = new QGroupBox(QStringLiteral("NDI 輸出（把播出畫面送到區網）"));
+	auto *nf = new QFormLayout(ng);
+	ndiOutBox_ = new QCheckBox(QStringLiteral("開啟 NDI 輸出"));
+	ndiOutBox_->setToolTip(QStringLiteral("同一個區域網路裡的 OBS、vMix、NDI Studio Monitor 等軟體，"
+					      "可以直接收到這台導播機的播出畫面與聲音。"));
+	ndiNameEdit_ = new QLineEdit;
+	ndiNameEdit_->setPlaceholderText(QStringLiteral("Meikou Live Studio"));
+	ndiNameEdit_->setMaxLength(60);
+	ndiStatus_ = new QLabel;
+	ndiStatus_->setWordWrap(true);
+	auto *ndiGet = new QPushButton(QStringLiteral("下載 NDI Runtime（官方免費）"));
+	ndiGet->setToolTip(QStringLiteral("NDI 需要先安裝官方的 NDI Runtime，裝好後重新開啟程式"));
+	connect(ndiGet, &QPushButton::clicked, this,
+		[] { QDesktopServices::openUrl(QUrl(QString::fromLatin1(ndi::kRuntimeUrl))); });
+	ndiGet->setVisible(!ndi::Available());
+	nf->addRow(QString(), ndiOutBox_);
+	nf->addRow(QStringLiteral("NDI 名稱"), ndiNameEdit_);
+	nf->addRow(ndiStatus_);
+	nf->addRow(ndiGet);
+	connect(ndiOutBox_, &QCheckBox::toggled, this, [this](bool) {
+		ApplyNdiOutput(true);
+		QSettings().setValue("ndi/outputEnabled", ndiOutBox_->isChecked());
+	});
+	connect(ndiNameEdit_, &QLineEdit::editingFinished, this, [this] {
+		QSettings().setValue("ndi/outputName", ndiNameEdit_->text().trimmed());
+		if (ndiOutBox_->isChecked())
+			ApplyNdiOutput(true);
+	});
+	v->addWidget(ng);
 	v->addStretch(1);
 	return w;
+}
+
+bool MainWindow::EnsureNdiRuntime()
+{
+	if (ndi::Available())
+		return true;
+	QMessageBox box(this);
+	box.setIcon(QMessageBox::Information);
+	box.setWindowTitle(QStringLiteral("需要 NDI Runtime"));
+	box.setText(QStringLiteral("使用 NDI 前，要先安裝 NDI 官方的免費元件「NDI Runtime」。"));
+	box.setInformativeText(QStringLiteral("按「開啟下載頁」下載並安裝，裝好後重新開啟 Meikou Live Studio 就能使用。\n\n"
+					      "（%1）")
+				       .arg(QString::fromStdString(ndi::LoadError())));
+	QPushButton *open = box.addButton(QStringLiteral("開啟下載頁"), QMessageBox::AcceptRole);
+	box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+	box.exec();
+	if (box.clickedButton() == open)
+		QDesktopServices::openUrl(QUrl(QString::fromLatin1(ndi::kRuntimeUrl)));
+	return false;
+}
+
+QString MainWindow::PickNdiSource(const QString &current)
+{
+	QDialog dlg(this);
+	dlg.setWindowTitle(QStringLiteral("選擇 NDI 來源"));
+	auto *v = new QVBoxLayout(&dlg);
+	auto *hint = new QLabel(QStringLiteral("同一個區域網路裡的 NDI 來源會自動出現（可能要等幾秒）。\n"
+					       "找不到時，也可以直接輸入「電腦名稱 (來源名稱)」。"));
+	hint->setWordWrap(true);
+	v->addWidget(hint);
+	auto *combo = new QComboBox;
+	combo->setEditable(true);
+	combo->setMinimumWidth(360);
+	combo->setInsertPolicy(QComboBox::NoInsert);
+	if (!current.isEmpty())
+		combo->setEditText(current);
+	v->addWidget(combo);
+	auto *status = new QLabel;
+	v->addWidget(status);
+	auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("加入"));
+	bb->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+	v->addWidget(bb);
+	connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+	connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+	QStringList shown;
+	auto refresh = [combo, status, &shown] {
+		QStringList names;
+		for (const std::string &n : ndi::Sources())
+			names << QString::fromStdString(n);
+		names.sort(Qt::CaseInsensitive);
+		status->setText(names.isEmpty() ? QStringLiteral("搜尋中…")
+						: QStringLiteral("找到 %1 個 NDI 來源").arg(names.size()));
+		if (names == shown)
+			return;
+		shown = names;
+		const QString typed = combo->currentText();
+		combo->blockSignals(true);
+		combo->clear();
+		combo->addItems(names);
+		combo->setEditText(typed.isEmpty() && !names.isEmpty() ? names.first() : typed);
+		combo->blockSignals(false);
+	};
+	refresh();
+	QTimer timer;
+	connect(&timer, &QTimer::timeout, &dlg, refresh);
+	timer.start(1000);
+	if (dlg.exec() != QDialog::Accepted)
+		return QString();
+	return combo->currentText().trimmed();
+}
+
+void MainWindow::ApplyNdiOutput(bool showErrors)
+{
+	if (!ndiOutBox_)
+		return;
+	if (!ndiOutBox_->isChecked()) {
+		engine_.StopNdiOutput();
+		UpdateNdiStatus();
+		return;
+	}
+	if (!ndi::Available()) {
+		ndiOutBox_->blockSignals(true);
+		ndiOutBox_->setChecked(false);
+		ndiOutBox_->blockSignals(false);
+		QSettings().setValue("ndi/outputEnabled", false);
+		if (showErrors)
+			EnsureNdiRuntime();
+		UpdateNdiStatus();
+		return;
+	}
+	QString name = ndiNameEdit_->text().trimmed();
+	if (name.isEmpty())
+		name = QStringLiteral("Meikou Live Studio");
+	std::string err;
+	if (!engine_.StartNdiOutput(S(name), err)) {
+		ndiOutBox_->blockSignals(true);
+		ndiOutBox_->setChecked(false);
+		ndiOutBox_->blockSignals(false);
+		if (showErrors)
+			QMessageBox::warning(this, windowTitle(), QStringLiteral("NDI 輸出無法開啟：\n%1").arg(Q(err)));
+	}
+	UpdateNdiStatus();
+}
+
+void MainWindow::UpdateNdiStatus()
+{
+	if (!ndiStatus_)
+		return;
+	if (!ndi::Available()) {
+		ndiStatus_->setText(QStringLiteral("尚未安裝 NDI Runtime，NDI 功能暫時無法使用。"));
+		return;
+	}
+	if (engine_.NdiOutputActive())
+		ndiStatus_->setText(QStringLiteral("● 傳送中：其他軟體選「%1」就能收到播出畫面。")
+					    .arg(Q(engine_.NdiOutputName())));
+	else
+		ndiStatus_->setText(QStringLiteral("未開啟（NDI Runtime %1）").arg(QString::fromStdString(ndi::Version())));
 }
 
 void MainWindow::SetupShortcuts()
@@ -1345,6 +1497,25 @@ void MainWindow::AddSourceOfType(const QString &kind)
 		obs_data_set_int(s, "reconnect_delay_sec", 3);
 		obs_data_set_int(s, "buffering_mb", 1);
 		obs_data_set_bool(s, "hw_decode", true);
+		openProps = false;
+	} else if (kind == QLatin1String("ndi")) {
+		if (!EnsureNdiRuntime()) {
+			cancel();
+			return;
+		}
+		const QString picked = PickNdiSource(QString());
+		if (picked.isEmpty()) {
+			cancel();
+			return;
+		}
+		type = kNdiSourceId;
+		// 「電腦 (來源)」取括號裡的來源名稱當訊號源名稱
+		QString shortName = picked;
+		const int lp = picked.lastIndexOf(u'('), rp = picked.lastIndexOf(u')');
+		if (lp >= 0 && rp > lp + 1)
+			shortName = picked.mid(lp + 1, rp - lp - 1);
+		name = "NDI " + S(shortName.left(24));
+		obs_data_set_string(s, "ndi_name", S(picked).c_str());
 		openProps = false;
 	} else if (kind == QLatin1String("phone")) {
 		cancel();
@@ -2064,6 +2235,16 @@ void MainWindow::LoadSettings()
 		mainSplit_->restoreState(st.value("window/mainSplit2").toByteArray());
 		bottomSplit_->restoreState(st.value("window/bottomSplit2").toByteArray());
 	}
+	ndiNameEdit_->setText(st.value("ndi/outputName", QStringLiteral("Meikou Live Studio")).toString());
+	ndiOutBox_->blockSignals(true);
+	ndiOutBox_->setChecked(st.value("ndi/outputEnabled", false).toBool());
+	ndiOutBox_->blockSignals(false);
+	if (ndiOutBox_->isChecked())
+		QTimer::singleShot(0, this, [this] { ApplyNdiOutput(false); }); // 上次開著：啟動後自動接上
+	else
+		UpdateNdiStatus();
+	if (ndi::Available())
+		ndi::Sources(); // 先在背景開始搜尋區網的 NDI 來源
 	lockAction_->blockSignals(true);
 	lockAction_->setChecked(locked);
 	lockAction_->blockSignals(false);
@@ -2078,6 +2259,8 @@ void MainWindow::SaveSettings()
 	st.setValue("output/lowLatency", lowLatencyBox_->isChecked());
 	st.setValue("output/dynBitrate", dynBitrateBox_->isChecked());
 	st.setValue("output/fpsIndex", appliedFpsIndex_);
+	st.setValue("ndi/outputEnabled", ndiOutBox_->isChecked());
+	st.setValue("ndi/outputName", ndiNameEdit_->text().trimmed());
 }
 
 // YouTube／Facebook 的串流網址幾個小時就會過期：開啟專案時用原本的網頁網址重新解析

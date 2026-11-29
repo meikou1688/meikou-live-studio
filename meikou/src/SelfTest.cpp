@@ -5,6 +5,9 @@
 #include "Updater.hpp"
 #include "NetMedia.hpp"
 #include "MediaControl.hpp"
+#include "NdiOutput.hpp"
+#include "NdiRuntime.hpp"
+#include "NdiSource.hpp"
 
 #include "Engine.hpp"
 #include "GraphicSource.hpp"
@@ -732,6 +735,80 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		engine.Targets().clear();
 	} else {
 		rep.Check(QStringLiteral("推流（沒有指定測試伺服器，略過）"), false, QString(), true);
+	}
+
+	// ------------------------------------------------ NDI
+	rep.Section(QStringLiteral("NDI"));
+	{
+		bool haveOut = false;
+		const char *oid = nullptr;
+		for (size_t i = 0; obs_enum_output_types(i, &oid); i++)
+			haveOut = haveOut || (oid && std::strcmp(oid, kNdiOutputId) == 0);
+		rep.Check(QStringLiteral("NDI 訊號源與 NDI 輸出已註冊"),
+			  obs_source_get_display_name(kNdiSourceId) != nullptr && haveOut);
+
+		// CI 有裝 NDI Runtime 時會設 MEIKOU_REQUIRE_NDI=1，這時候一定要載入成功
+		const bool required = qEnvironmentVariableIntValue("MEIKOU_REQUIRE_NDI") == 1;
+		const bool avail = ndi::Available();
+		rep.Check(QStringLiteral("載入 NDI Runtime"), avail,
+			  avail ? QString::fromStdString(ndi::Version() + "｜" + ndi::LoadedPath())
+				: QString::fromStdString(ndi::LoadError()) + QStringLiteral("（沒裝時 NDI 功能關閉，其他功能不受影響）"),
+			  !required);
+		if (avail) {
+			const std::string outName = "Meikou SelfTest " + std::to_string(QCoreApplication::applicationPid());
+			std::string nerr;
+			const bool started = engine.StartNdiOutput(outName, nerr);
+			rep.Check(QStringLiteral("開啟 NDI 輸出（送出播出畫面）"), started && engine.NdiOutputActive(),
+				  QString::fromStdString(nerr));
+			const bool sending = started && waitFor([&] { return engine.NdiOutputFrameCount() > 15; }, 8000);
+			rep.Check(QStringLiteral("NDI 輸出持續送出畫面"), sending,
+				  QStringLiteral("%1 格").arg((qulonglong)engine.NdiOutputFrameCount()));
+
+			// 自己送、自己收：在區網名單裡找到剛剛送出的來源，再用 NDI 訊號源接回來
+			std::string found;
+			waitFor([&] {
+				found = ndi::WaitForSourceNamed(outName, 10);
+				return !found.empty();
+			}, 15000);
+			rep.Check(QStringLiteral("在區網名單裡找到自己送出的 NDI 來源"), !found.empty(),
+				  QString::fromStdString(found.empty() ? std::string("（這台機器的網路不允許 NDI 搜尋）") : found),
+				  found.empty());
+			if (!found.empty()) {
+				obs_data_t *ns = obs_data_create();
+				obs_data_set_string(ns, "ndi_name", found.c_str());
+				Input *nin = engine.AddInput(kNdiSourceId, "NDI 巡檢", ns);
+				obs_data_release(ns);
+				const bool gotVideo =
+					nin && waitFor([&] { return obs_source_get_width(nin->source) == 1920 &&
+								    obs_source_get_height(nin->source) == 1080; },
+						       15000);
+				rep.Check(QStringLiteral("NDI 訊號源收到 1920×1080 畫面"), gotVideo,
+					  nin ? QStringLiteral("%1×%2").arg(obs_source_get_width(nin->source))
+							.arg(obs_source_get_height(nin->source))
+					      : QStringLiteral("無法建立"));
+				rep.Check(QStringLiteral("NDI 訊號源連線狀態"), nin && NdiSourceConnected(nin->source));
+				// 換來源名稱（換到不存在的來源）不當機、畫面清掉
+				if (nin) {
+					obs_data_t *ch = obs_data_create();
+					obs_data_set_string(ch, "ndi_name", "NOBODY (none)");
+					obs_source_update(nin->source, ch);
+					obs_data_release(ch);
+					pump(800);
+					rep.Check(QStringLiteral("NDI 訊號源換來源不當機"), !NdiSourceConnected(nin->source));
+					engine.RemoveInput(nin->uid);
+				}
+			}
+			engine.StopNdiOutput();
+			rep.Check(QStringLiteral("關閉 NDI 輸出"), !engine.NdiOutputActive());
+			// 開著 NDI 輸出時換幀率：會先暫停再自動接回
+			if (engine.StartNdiOutput(outName, nerr)) {
+				std::string verr;
+				const bool reset = engine.ResetVideo(60, 1, verr) && engine.ResetVideo(30, 1, verr);
+				rep.Check(QStringLiteral("NDI 輸出中換幀率，輸出自動接回"), reset && engine.NdiOutputActive(),
+					  QString::fromStdString(verr));
+				engine.StopNdiOutput();
+			}
+		}
 	}
 
 	// ------------------------------------------------ 專案
