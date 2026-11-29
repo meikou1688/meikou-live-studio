@@ -279,7 +279,8 @@ jobs:
           f="${RUNNER_TEMP}/ndi-runtime"
           curl -fsSL -o "${f}" https://ndi.link/NDIRedistV6Apple
           file "${f}"
-          pkg="${f}"
+          pkg="${f}.pkg" # installer 只接受 .pkg 副檔名
+          cp "${f}" "${pkg}"
           if file "${f}" | grep -qiE "zlib|bzip2|disk image|Apple Driver Map"; then
             hdiutil attach -nobrowse -mountpoint "${RUNNER_TEMP}/ndimnt" "${f}"
             pkg=$(find "${RUNNER_TEMP}/ndimnt" -maxdepth 2 -name '*.pkg' | head -n 1)
