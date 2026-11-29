@@ -92,6 +92,14 @@ endif()
 
 target_link_libraries(obs-studio PRIVATE OBS::libobs Qt::Widgets Qt::Network)
 
+if(OS_WINDOWS)
+  # 內建虛擬攝影機：跟 OBS 的虛擬攝影機元件用同一套共用記憶體寫入畫面
+  if(NOT TARGET OBS::shared-memory-queue)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/shared/obs-shared-memory-queue" obs-shared-memory-queue)
+  endif()
+  target_link_libraries(obs-studio PRIVATE OBS::shared-memory-queue)
+endif()
+
 target_compile_definitions(obs-studio PRIVATE MEIKOU_VERSION="${MEIKOU_VERSION}")
 
 set_target_properties(

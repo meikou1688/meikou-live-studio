@@ -15,7 +15,12 @@ namespace meikou::vcam {
 inline constexpr const char *kGuid = "D0B19391-1678-4BD8-8E59-B737BD5EFFEC";
 inline constexpr const char *kDeviceName = "Meikou Virtual Camera";
 
-bool Supported();          // 這個平台、這份程式有沒有虛擬攝影機（virtualcam_output）
+// 我們自己的輸出（跟 OBS 的 virtualcam_output 一樣把畫面寫進共用記憶體）。
+// 不用 OBS 的：OBS 的輸出只有「程式啟動時已經註冊」才會出現，第一次安裝後要重開程式。
+inline constexpr const char *kOutputId = "meikou_virtualcam_output";
+void RegisterOutput();     // Engine 啟動時呼叫（只有 Windows 會註冊）
+
+bool Supported();          // 這個平台、這份程式有沒有虛擬攝影機元件
 std::string ModulePath();  // obs-virtualcam-module64.dll 的位置；找不到回傳空字串
 bool Installed();          // 已經註冊到 Windows，而且指向現在這份程式的檔案
 // 註冊或移除（會跳出 Windows 的系統管理員允許視窗；使用者按「否」就回傳 false）

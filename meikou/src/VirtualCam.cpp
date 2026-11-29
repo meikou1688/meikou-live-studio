@@ -9,6 +9,9 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <filesystem>
+#include <cstdio>
+#include <atomic>
+#include "shared-memory-queue.h"
 #endif
 
 namespace meikou::vcam {
@@ -16,12 +19,109 @@ namespace meikou::vcam {
 bool Supported()
 {
 #ifdef _WIN32
-	const char *id = nullptr;
-	for (size_t i = 0; obs_enum_output_types(i, &id); i++)
-		if (id && std::strcmp(id, "virtualcam_output") == 0)
-			return !ModulePath().empty();
-#endif
+	return !ModulePath().empty();
+#else
 	return false;
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+
+// 跟 OBS 的 win-dshow/virtualcam.c 一樣：把 NV12 畫面寫進共用記憶體，虛擬攝影機元件從那裡讀
+struct VcamOut {
+	obs_output_t *output = nullptr;
+	video_queue_t *vq = nullptr;
+	std::atomic<bool> active{false};
+	std::atomic<bool> stopping{false};
+};
+
+void Deactivate(VcamOut *v)
+{
+	obs_output_end_data_capture(v->output);
+	video_queue_close(v->vq);
+	v->vq = nullptr;
+	v->active = false;
+	v->stopping = false;
+	blog(LOG_INFO, "[vcam] output stopped");
+}
+
+bool StartOut(void *data)
+{
+	auto *v = static_cast<VcamOut *>(data);
+	const uint32_t width = obs_output_get_width(v->output);
+	const uint32_t height = obs_output_get_height(v->output);
+	struct obs_video_info ovi;
+	obs_get_video_info(&ovi);
+	const uint64_t interval = ovi.fps_den * 10000000ULL / ovi.fps_num;
+
+	// 虛擬攝影機元件在會議軟體裡打開時，從這個檔案讀解析度與幀率
+	char res[64];
+	snprintf(res, sizeof(res), "%dx%dx%lld", (int)width, (int)height, (long long)interval);
+	char *resFile = os_get_config_path_ptr("obs-virtualcam.txt");
+	os_quick_write_utf8_file_safe(resFile, res, strlen(res), false, "tmp", nullptr);
+	bfree(resFile);
+
+	v->vq = video_queue_create(width, height, interval);
+	if (!v->vq) {
+		obs_output_set_last_error(v->output, "虛擬攝影機的共用記憶體建立失敗（可能 OBS 的虛擬攝影機正在使用中）");
+		return false;
+	}
+	struct video_scale_info vsi = {};
+	vsi.format = VIDEO_FORMAT_NV12;
+	vsi.width = width;
+	vsi.height = height;
+	obs_output_set_video_conversion(v->output, &vsi);
+	v->active = true;
+	v->stopping = false;
+	blog(LOG_INFO, "[vcam] output started %ux%u", width, height);
+	return obs_output_begin_data_capture(v->output, 0);
+}
+
+void StopOut(void *data, uint64_t)
+{
+	auto *v = static_cast<VcamOut *>(data);
+	// 跟 OBS 一樣：只做記號，下一格畫面進來時在畫面執行緒收尾（避免同時寫入與關閉）
+	v->stopping = true;
+}
+
+void RawVideo(void *data, struct video_data *frame)
+{
+	auto *v = static_cast<VcamOut *>(data);
+	if (!v->vq || !v->active.load())
+		return;
+	if (v->stopping.load()) {
+		Deactivate(v);
+		return;
+	}
+	video_queue_write(v->vq, frame->data, frame->linesize, frame->timestamp);
+}
+
+} // namespace
+#endif
+
+void RegisterOutput()
+{
+#ifdef _WIN32
+	obs_output_info info = {};
+	info.id = kOutputId;
+	info.flags = OBS_OUTPUT_VIDEO;
+	info.get_name = [](void *) -> const char * { return "Meikou Virtual Camera"; };
+	info.create = [](obs_data_t *, obs_output_t *output) -> void * {
+		auto *v = new VcamOut;
+		v->output = output;
+		return v;
+	};
+	info.destroy = [](void *data) {
+		auto *v = static_cast<VcamOut *>(data);
+		video_queue_close(v->vq);
+		delete v;
+	};
+	info.start = StartOut;
+	info.stop = StopOut;
+	info.raw_video = RawVideo;
+	obs_register_output(&info);
+#endif
 }
 
 #ifdef _WIN32

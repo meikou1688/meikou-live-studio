@@ -241,6 +241,7 @@ bool Engine::Startup(const std::string &configDir, int fpsNum, int fpsDen, std::
 	RegisterGraphicSource();
 	RegisterNdiSource();
 	RegisterNdiOutput();
+	vcam::RegisterOutput();
 	started_ = true;
 	blog(LOG_INFO, "Meikou Live Studio %s, libobs %s", MEIKOU_VERSION, obs_get_version_string());
 
@@ -510,7 +511,7 @@ bool Engine::StartVirtualCam(std::string &error)
 		obs_output_release(vcamOutput_);
 		vcamOutput_ = nullptr;
 	}
-	vcamOutput_ = obs_output_create("virtualcam_output", "Meikou Virtual Camera", nullptr, nullptr);
+	vcamOutput_ = obs_output_create(vcam::kOutputId, "Meikou Virtual Camera", nullptr, nullptr);
 	if (!vcamOutput_) {
 		error = "無法建立虛擬攝影機輸出";
 		return false;
