@@ -1488,6 +1488,23 @@ std::vector<Choice> Engine::VideoEncoders() const
 
 bool Engine::EnsureEncoders(const EncodeConfig &cfg, std::string &error)
 {
+	// 有其他輸出正在用：共用同一份編碼
+	if (videoEncoder_ && audioEncoder_ && (obs_encoder_active(videoEncoder_) || obs_encoder_active(audioEncoder_)))
+		return true;
+	// 沒有輸出在用的舊編碼器：一律換新的。重複使用停過的編碼器，在很忙的電腦上會只送出很少的畫面，
+	// 而且也才能套用剛改的碼率、編碼器設定
+	if (videoEncoder_ && !obs_encoder_active(videoEncoder_)) {
+		obs_encoder_release(videoEncoder_);
+		videoEncoder_ = nullptr;
+	}
+	if (audioEncoder_ && !obs_encoder_active(audioEncoder_)) {
+		obs_encoder_release(audioEncoder_);
+		audioEncoder_ = nullptr;
+	}
+	if (opusEncoder_ && !obs_encoder_active(opusEncoder_)) {
+		obs_encoder_release(opusEncoder_);
+		opusEncoder_ = nullptr;
+	}
 	if (videoEncoder_ && audioEncoder_)
 		return true;
 
