@@ -37,11 +37,18 @@ def stamp(path):
     taipei = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
     heading = f"## {version}（{taipei:%Y-%m-%d}）"
     new = re.sub(r"^## 下一版[^\n]*$", heading, text, count=1, flags=re.M)
-    if new != text:
-        write(path, new)
-        print(f"stamped: {heading}")
+    if new == text:
+        if re.search(rf"^## {re.escape(version)}[（(]", text, flags=re.M):
+            print(f"already stamped: {version}")
+            return
+        # 沒有新的說明（例如只重新編譯）：仍然幫這一版加一段，程式裡的更新歷程才看得到這個版號
+        m = re.search(r"^## ", text, flags=re.M)
+        block = f"{heading}\n- 重新編譯與巡檢，功能和上一版相同。\n\n"
+        new = text[: m.start()] + block + text[m.start():] if m else text.rstrip("\n") + "\n\n" + block
+        print(f"no '## 下一版' section, added: {heading}")
     else:
-        print("no '## 下一版' section")
+        print(f"stamped: {heading}")
+    write(path, new)
 
 
 def add(path, line):

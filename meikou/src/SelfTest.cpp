@@ -28,6 +28,7 @@
 #include <QFontDatabase>
 #include <QHostAddress>
 #include <QJsonArray>
+#include <QLabel>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -36,6 +37,7 @@
 #include <QNetworkDatagram>
 #include <QProcess>
 #include <QSettings>
+#include <QShortcut>
 #include <QSplitter>
 #include <QScrollArea>
 #include <QTabWidget>
@@ -47,12 +49,15 @@
 #include <QUdpSocket>
 
 #include <util/base.h>
+#include <util/platform.h>
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <cstring>
+#include <atomic>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace meikou {
@@ -85,6 +90,137 @@ struct Report {
 		return ok;
 	}
 };
+
+// 巡檢用的測試音源：持續送出 1 kHz 正弦波（振幅 0.5），用來量混音台的靜音、音量、關閉
+constexpr const char *kToneId = "meikou_selftest_tone";
+
+struct Tone {
+	obs_source_t *source = nullptr;
+	std::thread thread;
+	std::atomic<bool> stop{false};
+};
+
+void RegisterToneSource()
+{
+	static bool done = false;
+	if (done)
+		return;
+	done = true;
+	obs_source_info info = {};
+	info.id = kToneId;
+	info.type = OBS_SOURCE_TYPE_INPUT;
+	info.output_flags = OBS_SOURCE_AUDIO;
+	info.get_name = [](void *) -> const char * { return "Self-test tone"; };
+	info.create = [](obs_data_t *, obs_source_t *source) -> void * {
+		auto *t = new Tone;
+		t->source = source;
+		t->thread = std::thread([t] {
+			constexpr uint32_t kFrames = 480; // 10 ms
+			std::vector<float> buf(kFrames);
+			double phase = 0.0;
+			uint64_t ts = os_gettime_ns();
+			while (!t->stop) {
+				for (uint32_t i = 0; i < kFrames; i++) {
+					buf[i] = 0.5f * (float)std::sin(phase);
+					phase += 2.0 * 3.14159265358979323846 * 1000.0 / 48000.0;
+				}
+				obs_source_audio a = {};
+				a.data[0] = reinterpret_cast<const uint8_t *>(buf.data());
+				a.data[1] = reinterpret_cast<const uint8_t *>(buf.data());
+				a.frames = kFrames;
+				a.speakers = SPEAKERS_STEREO;
+				a.format = AUDIO_FORMAT_FLOAT_PLANAR;
+				a.samples_per_sec = 48000;
+				a.timestamp = ts;
+				obs_source_output_audio(t->source, &a);
+				ts += 10000000ull;
+				if (ts > os_gettime_ns())
+					os_sleepto_ns(ts);
+			}
+		});
+		return t;
+	};
+	info.destroy = [](void *data) {
+		auto *t = static_cast<Tone *>(data);
+		t->stop = true;
+		if (t->thread.joinable())
+			t->thread.join();
+		delete t;
+	};
+	obs_register_source(&info);
+}
+
+// 量播出混音（第一軌）的音量：左聲道的 RMS
+struct AudioMeter {
+	std::mutex mutex;
+	double sum = 0.0;
+	uint64_t count = 0;
+	static void Callback(void *param, size_t, struct audio_data *data)
+	{
+		auto *m = static_cast<AudioMeter *>(param);
+		if (!data || !data->data[0])
+			return;
+		const float *p = reinterpret_cast<const float *>(data->data[0]);
+		double s = 0.0;
+		for (uint32_t i = 0; i < data->frames; i++)
+			s += (double)p[i] * p[i];
+		std::lock_guard<std::mutex> lock(m->mutex);
+		m->sum += s;
+		m->count += data->frames;
+	}
+	void Reset()
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		sum = 0.0;
+		count = 0;
+	}
+	double Rms()
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		return count ? std::sqrt(sum / (double)count) : 0.0;
+	}
+};
+
+// 專案存檔的「內容」：依 uid 排序、去掉訊號源內部設定、數字取到小數一位，用來比對重新開啟前後是否一樣
+QString NormalizedProject(const std::string &json)
+{
+	const QJsonObject root = QJsonDocument::fromJson(QByteArray::fromStdString(json)).object();
+	std::function<QJsonValue(const QJsonValue &)> norm = [&](const QJsonValue &v) -> QJsonValue {
+		if (v.isDouble())
+			return std::round(v.toDouble() * 10.0) / 10.0;
+		if (v.isArray()) {
+			QJsonArray out;
+			for (const auto &x : v.toArray())
+				out.append(norm(x));
+			return out;
+		}
+		if (v.isObject()) {
+			QJsonObject out;
+			const QJsonObject o = v.toObject();
+			for (auto it = o.begin(); it != o.end(); ++it)
+				if (it.key() != QLatin1String("settings"))
+					out[it.key()] = norm(it.value());
+			return out;
+		}
+		return v;
+	};
+	auto sorted = [&](const QString &key) {
+		QList<QJsonObject> items;
+		for (const auto &v : root.value(key).toArray())
+			items.append(norm(v).toObject());
+		std::sort(items.begin(), items.end(), [](const QJsonObject &a, const QJsonObject &b) {
+			return a.value(QStringLiteral("uid")).toString() < b.value(QStringLiteral("uid")).toString();
+		});
+		QJsonArray out;
+		for (const auto &o : items)
+			out.append(o);
+		return out;
+	};
+	QJsonObject out;
+	out[QStringLiteral("inputs")] = sorted(QStringLiteral("inputs"));
+	out[QStringLiteral("overlays")] = sorted(QStringLiteral("overlays"));
+	return QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact));
+}
 
 // 從輸出端抓畫面（RGBA），用來確認播出畫面的顏色
 struct FrameGrab {
@@ -688,6 +824,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		t.key = "selftest-key";
 		engine.Targets().clear();
 		engine.Targets().push_back(t);
+		Target t2 = t; // 第二個目標：同時推兩個平台，只編碼一次
+		t2.name = "巡檢 2";
+		t2.key = "selftest-key-2";
+		engine.Targets().push_back(t2);
 		EncodeConfig cfg;
 		cfg.encoderId = "obs_x264";
 		cfg.videoKbps = 3000;
@@ -708,6 +848,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			const Target &tt = engine.Targets()[0];
 			rep.Check(QStringLiteral("推流中有送出資料"), tt.active && (tt.kbps > 100 || tt.frames > 30),
 				  QStringLiteral("%1 kbps，已送出 %2 幀，網路掉格 %3").arg(tt.kbps, 0, 'f', 0).arg(tt.frames).arg(tt.dropped));
+			const Target &t2b = engine.Targets()[1];
+			rep.Check(QStringLiteral("同時推第二個目標（共用同一份編碼）"),
+				  eventSeen(1, "started") && t2b.active && (t2b.kbps > 100 || t2b.frames > 30),
+				  QStringLiteral("%1 kbps，已送出 %2 幀").arg(t2b.kbps, 0, 'f', 0).arg(t2b.frames));
 			engine.StopStreaming();
 			rep.Check(QStringLiteral("停止推流"), waitFor([&] { return !engine.Streaming(); }, 15000));
 		}
@@ -1214,18 +1358,23 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				pump(800);
 				rep.Check(QStringLiteral("繼續播放"), obs_source_media_get_state(src) == OBS_MEDIA_STATE_PLAYING);
 				// 先暫停在影片 70% 的位置，送出後應該從頭開始播（測試影片很短會循環，這樣才看得出來）
+				// 等影片長度讀出來，再讓它播到 50%–90% 之間暫停（慢的測試機上「跳到某個時間」不一定馬上生效，改用播到那裡）
+				waitFor([&] { return obs_source_media_get_duration(src) > 500; }, 3000);
+				const int64_t dur = obs_source_media_get_duration(src);
+				waitFor([&] {
+					const int64_t t = obs_source_media_get_time(src);
+					return t > dur / 2 && t < dur * 9 / 10;
+				}, 6000);
 				obs_source_media_play_pause(src, true);
 				pump(300);
-				const int64_t dur = obs_source_media_get_duration(src);
-				obs_source_media_set_time(src, dur * 7 / 10);
-				pump(500);
 				const int64_t before = obs_source_media_get_time(src);
 				engine.Cut();
-				pump(400);
-				const int64_t after = obs_source_media_get_time(src);
-				rep.Check(QStringLiteral("送出時影片自動從頭播放"),
-					  engine.Program() == mscene && obs_source_media_get_state(src) == OBS_MEDIA_STATE_PLAYING &&
-						  after + 200 < before,
+				int64_t after = -1;
+				const bool restarted = waitFor([&] {
+					after = obs_source_media_get_time(src);
+					return obs_source_media_get_state(src) == OBS_MEDIA_STATE_PLAYING && after + 200 < before;
+				}, 2000);
+				rep.Check(QStringLiteral("送出時影片自動從頭播放"), engine.Program() == mscene && restarted,
 					  QStringLiteral("影片長 %1 ms：送出前停在 %2 ms、送出後 %3 ms").arg(dur).arg(before).arg(after));
 				obs_source_media_stop(src);
 				rep.Check(QStringLiteral("停止"),
@@ -1253,6 +1402,170 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			if (mscene)
 				engine.RemoveInput(mscene->uid);
 		}
+		// ------------------------------------------------ 快捷鍵
+		rep.Section(QStringLiteral("快捷鍵"));
+		{
+			if (QWidget *f = QApplication::focusWidget())
+				f->clearFocus();
+			auto fire = [&](const QKeySequence &seq) {
+				for (QShortcut *sc : window->findChildren<QShortcut *>()) {
+					if (sc->key() == seq) {
+						QMetaObject::invokeMethod(sc, "activated");
+						pump(250);
+						return true;
+					}
+				}
+				return false;
+			};
+			const auto scenes = engine.Scenes();
+			int idx = -1;
+			for (int i = 0; i < (int)scenes.size() && i < 12; i++)
+				if (scenes[i] != engine.Program()) {
+					idx = i;
+					break;
+				}
+			if (idx >= 0) {
+				Input *target = scenes[idx];
+				const bool fk = fire(QKeySequence(Qt::Key_F1 + idx)) && engine.Preview() == target;
+				rep.Check(QStringLiteral("F%1：場景放到預覽").arg(idx + 1), fk);
+
+				// 1：目前場景的第一個訊號源顯示／隱藏
+				int64_t firstLayer = 0;
+				for (const auto &l : engine.SceneLayers(target))
+					if (!l.isOverlay) {
+						firstLayer = l.id;
+						break;
+					}
+				if (firstLayer) {
+					const bool before = engine.LayerVisible(target, firstLayer);
+					fire(QKeySequence(Qt::Key_1));
+					const bool toggled = engine.LayerVisible(target, firstLayer) != before;
+					fire(QKeySequence(Qt::Key_1));
+					rep.Check(QStringLiteral("1：訊號源顯示／隱藏，再按一次恢復"),
+						  toggled && engine.LayerVisible(target, firstLayer) == before);
+				}
+
+				Input *oldProgram = engine.Program();
+				fire(QKeySequence(Qt::Key_Return));
+				const bool cut1 = engine.Program() == target;
+				fire(QKeySequence(Qt::Key_Return));
+				rep.Check(QStringLiteral("Enter：直切送出，再按一次換回"), cut1 && engine.Program() == oldProgram);
+
+				fire(QKeySequence(Qt::Key_Space));
+				const bool auto1 = waitFor([&] { return engine.Program() == target; }, 3000);
+				pump(800); // 等轉場跑完
+				fire(QKeySequence(Qt::Key_Space));
+				const bool auto2 = waitFor([&] { return engine.Program() == oldProgram; }, 3000);
+				pump(800);
+				rep.Check(QStringLiteral("空白鍵：轉場送出，再按一次換回"), auto1 && auto2);
+
+				// 在輸入框打字時，快捷鍵不能觸發
+				auto *edit = new QLineEdit(window);
+				edit->move(0, 0);
+				edit->show();
+				window->activateWindow();
+				edit->setFocus();
+				pump(200);
+				if (QApplication::focusWidget() == edit) {
+					Input *pg = engine.Program();
+					fire(QKeySequence(Qt::Key_Return));
+					rep.Check(QStringLiteral("在輸入框打字時快捷鍵不會誤觸送出"), engine.Program() == pg);
+				} else {
+					rep.Check(QStringLiteral("在輸入框打字時快捷鍵不會誤觸送出"), false,
+						  QStringLiteral("測試機無法讓視窗取得鍵盤焦點，略過"), true);
+				}
+				delete edit;
+				pump(100);
+			} else {
+				rep.Check(QStringLiteral("快捷鍵（找不到可以放到預覽的場景）"), false, QString(), true);
+			}
+		}
+
+		// ------------------------------------------------ 混音台
+		rep.Section(QStringLiteral("混音台"));
+		{
+			RegisterToneSource();
+			AudioMeter meter;
+			obs_add_raw_audio_callback(0, nullptr, AudioMeter::Callback, &meter);
+			Input *tone = engine.AddInput(kToneId, "測試音", nullptr);
+			auto measure = [&] {
+				pump(700); // 等 OBS 的音訊緩衝跟上
+				meter.Reset();
+				pump(600);
+				return meter.Rms();
+			};
+			if (tone && tone->audioOnly && tone->channel) {
+				const double on = measure();
+				rep.Check(QStringLiteral("聲音有送到播出混音"), on > 0.2, QStringLiteral("RMS %1").arg(on, 0, 'f', 3));
+				obs_source_set_muted(tone->source, true);
+				const double muted = measure();
+				rep.Check(QStringLiteral("靜音：播出聽不到"), muted < 0.05, QStringLiteral("RMS %1").arg(muted, 0, 'f', 3));
+				obs_source_set_muted(tone->source, false);
+				const double unmuted = measure();
+				rep.Check(QStringLiteral("取消靜音：立刻恢復"), unmuted > 0.2, QStringLiteral("RMS %1").arg(unmuted, 0, 'f', 3));
+				obs_source_set_volume(tone->source, 0.5f); // −6 dB
+				const double half = measure();
+				rep.Check(QStringLiteral("推桿 −6 dB：音量變一半"), half > on * 0.35 && half < on * 0.65,
+					  QStringLiteral("RMS %1 → %2").arg(on, 0, 'f', 3).arg(half, 0, 'f', 3));
+				obs_source_set_volume(tone->source, 1.0f);
+				obs_source_set_enabled(tone->source, false);
+				const double off = measure();
+				rep.Check(QStringLiteral("關閉：完全停用"), off < 0.05, QStringLiteral("RMS %1").arg(off, 0, 'f', 3));
+				obs_source_set_enabled(tone->source, true);
+				const double back = measure();
+				rep.Check(QStringLiteral("重新開啟：恢復送出"), back > 0.2, QStringLiteral("RMS %1").arg(back, 0, 'f', 3));
+			} else {
+				rep.Check(QStringLiteral("聲音有送到播出混音"), false, QStringLiteral("無法建立測試音源"));
+			}
+			obs_remove_raw_audio_callback(0, AudioMeter::Callback, &meter);
+			if (tone)
+				engine.RemoveInput(tone->uid);
+
+			// 介面上的按鈕：用第一軌（桌面音訊）點靜音、監聽、關閉
+			Input *desk = nullptr;
+			for (const auto &in : engine.Inputs())
+				if (in->audioOnly && in->name == "桌面音訊") {
+					desk = in.get();
+					break;
+				}
+			QWidget *strip = nullptr; // 桌面音訊那一軌（標題文字所在的元件）
+			for (QLabel *lb : window->findChildren<QLabel *>())
+				if (lb->text().startsWith(QStringLiteral("桌面音訊")) && lb->parentWidget() &&
+				    !lb->parentWidget()->findChildren<QPushButton *>().isEmpty()) {
+					strip = lb->parentWidget();
+					break;
+				}
+			auto findBtn = [&](const QString &text) -> QPushButton * {
+				if (!strip)
+					return nullptr;
+				for (QPushButton *b : strip->findChildren<QPushButton *>())
+					if (b->text() == text && b->isCheckable())
+						return b;
+				return nullptr;
+			};
+			QPushButton *muteBtn = findBtn(QStringLiteral("靜音"));
+			QPushButton *monBtn = findBtn(QStringLiteral("監聽"));
+			QPushButton *offBtn = findBtn(QStringLiteral("關閉"));
+			if (desk && muteBtn && monBtn && offBtn) {
+				muteBtn->click();
+				const bool m1 = obs_source_muted(desk->source);
+				muteBtn->click();
+				rep.Check(QStringLiteral("混音台「靜音」按鈕"), m1 && !obs_source_muted(desk->source));
+				monBtn->click();
+				const bool mo1 = obs_source_get_monitoring_enabled(desk->source);
+				monBtn->click();
+				rep.Check(QStringLiteral("混音台「監聽」按鈕"), mo1 && !obs_source_get_monitoring_enabled(desk->source));
+				offBtn->click();
+				const bool off1 = !obs_source_enabled(desk->source) && !muteBtn->isEnabled();
+				offBtn->click();
+				rep.Check(QStringLiteral("混音台「關閉」按鈕（關閉時其他按鍵停用）"),
+					  off1 && obs_source_enabled(desk->source) && muteBtn->isEnabled());
+			} else {
+				rep.Check(QStringLiteral("混音台按鈕"), false,
+					  QStringLiteral("找不到桌面音訊或按鈕（%1）").arg(desk ? QStringLiteral("按鈕") : QStringLiteral("音軌")));
+			}
+		}
+
 		rep.Section(QStringLiteral("介面"));
 
 		for (const char *kind : {"lower", "clock", "ticker", "logo", "text"}) {
@@ -1435,6 +1748,44 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	}
 
 	// ------------------------------------------------ 結束
+	// ------------------------------------------------ 專案重新開啟
+	// 模擬「關閉後再開啟」：存檔 → 清空所有訊號源與疊加 → 讀回 → 內容要完全一樣
+	rep.Section(QStringLiteral("專案重新開啟"));
+	{
+		const std::string saved = engine.SaveProjectJson();
+		const QString before = NormalizedProject(saved);
+		const int scenesBefore = (int)engine.Scenes().size();
+		const int overlaysBefore = (int)engine.Overlays().size();
+		std::vector<std::string> ovUids, inUids;
+		for (const auto &ov : engine.Overlays())
+			ovUids.push_back(ov->uid);
+		for (const auto &in : engine.Inputs())
+			if (in->isScene)
+				inUids.insert(inUids.begin(), in->uid); // 先移除場景
+			else
+				inUids.push_back(in->uid);
+		for (const auto &u : ovUids)
+			engine.RemoveOverlay(u);
+		for (const auto &u : inUids)
+			engine.RemoveInput(u);
+		pump(300);
+		rep.Check(QStringLiteral("清空專案"), engine.Inputs().empty() && engine.Overlays().empty());
+		engine.LoadProjectJson(saved);
+		pump(800);
+		const QString after = NormalizedProject(engine.SaveProjectJson());
+		rep.Check(QStringLiteral("讀回後場景、圖層位置、疊加、混音設定都一樣"), before == after && !before.isEmpty(),
+			  QStringLiteral("%1 個場景、%2 個疊加；%3").arg(scenesBefore).arg(overlaysBefore)
+				  .arg(before == after ? QStringLiteral("內容相同") : QStringLiteral("內容不同（%1 → %2 字）").arg(before.size()).arg(after.size())));
+		if (before != after) {
+			const QByteArray b = before.toUtf8(), a = after.toUtf8();
+			int i = 0;
+			while (i < b.size() && i < a.size() && b[i] == a[i])
+				i++;
+			blog(LOG_WARNING, "[selftest] project diff at %d:\n before: %s\n after:  %s", i,
+			     b.mid(std::max(0, i - 120), 300).constData(), a.mid(std::max(0, i - 120), 300).constData());
+		}
+	}
+
 	rep.Section(QStringLiteral("結束"));
 	engine.Shutdown();
 	rep.Check(QStringLiteral("正常關閉"), true);

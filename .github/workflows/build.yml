@@ -140,6 +140,31 @@ jobs:
             "MEIKOU_REQUIRE_NDI=1" >> $env:GITHUB_ENV
           }
 
+      - name: Install with the one-click installer (/S)
+        continue-on-error: true
+        run: |
+          # 用使用者會下載的安裝檔實際安裝一次，巡檢就跑安裝好的程式
+          New-Item -ItemType Directory -Force selftest | Out-Null
+          $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill() }
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Meikou Live Studio 2'
+          $exe = Join-Path $dir 'bin\64bit\meikou-live-studio.exe'
+          $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MeikouLiveStudio2' -ErrorAction SilentlyContinue
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Meikou Live Studio 2'
+          $r = [ordered]@{
+            platform = 'windows'
+            installer_exit = $p.ExitCode
+            program_installed = (Test-Path $exe)
+            uninstall_registered = [bool]$reg
+            start_menu = (Test-Path $menu)
+            desktop_shortcut = (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Meikou Live Studio 2.lnk'))
+            font_installed = (Test-Path (Join-Path $dir 'bin\64bit\fonts\NotoSansTC-Bold.ttf'))
+          }
+          $r | ConvertTo-Json | Set-Content -Encoding utf8 selftest\install.json
+          Get-Content selftest\install.json
+          if (Test-Path $exe) { "MEIKOU_INSTALLED_BIN=$(Split-Path $exe)" >> $env:GITHUB_ENV }
+
       - name: Self test（自動巡檢）
         continue-on-error: true
         run: |
@@ -149,6 +174,7 @@ jobs:
           $sink = Start-Process python -ArgumentList 'tools/rtmp_sink.py','--port','1935','--report',"$st\rtmp_sink.json",'--seconds','400','--connect-delay','2.5' -PassThru -NoNewWindow
           Start-Sleep 2
           $bin = "$stage\bin\64bit"
+          if ($env:MEIKOU_INSTALLED_BIN) { $bin = $env:MEIKOU_INSTALLED_BIN; Write-Host "self test runs the installed program: $bin" }
           $p = Start-Process "$bin\meikou-live-studio.exe" -ArgumentList '--selftest','--report',"$st\report.json",'--shots',"$st",'--rtmp','rtmp://127.0.0.1:1935/live' -WorkingDirectory $bin -PassThru
           if (-not $p.WaitForExit(360000)) { $p.Kill(); Write-Host 'SELFTEST TIMEOUT' }
           Write-Host "selftest exit code: $($p.ExitCode)"
@@ -157,6 +183,21 @@ jobs:
           Copy-Item "$env:TEMP\meikou-selftest\logs\*" $st -ErrorAction SilentlyContinue
           if (Test-Path "$st\report.json") { Get-Content "$st\report.json" -Encoding UTF8 } else { Write-Host 'no report' }
           if (Test-Path "$st\rtmp_sink.json") { Get-Content "$st\rtmp_sink.json" -Encoding UTF8 }
+          # 解除安裝：程式資料夾、捷徑、登錄都要清乾淨
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Meikou Live Studio 2'
+          if (Test-Path "$dir\Uninstall.exe") {
+            Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait
+            for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
+            $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Meikou Live Studio 2'
+            $reg = Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MeikouLiveStudio2'
+            $j = Get-Content "$st\install.json" -Raw | ConvertFrom-Json
+            $j | Add-Member -NotePropertyName uninstall_removed_files -NotePropertyValue (-not (Test-Path $dir))
+            $j | Add-Member -NotePropertyName uninstall_removed_menu -NotePropertyValue (-not (Test-Path $menu))
+            $j | Add-Member -NotePropertyName uninstall_removed_registry -NotePropertyValue (-not $reg)
+            $j | Add-Member -NotePropertyName uninstall_removed_desktop_shortcut -NotePropertyValue (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Meikou Live Studio 2.lnk')))
+            $j | ConvertTo-Json | Set-Content -Encoding utf8 "$st\install.json"
+            Get-Content "$st\install.json"
+          }
 
       - name: Upload self test
         if: always()
@@ -292,6 +333,25 @@ jobs:
           ls -la /usr/local/lib/libndi* || true
           if [ -e /usr/local/lib/libndi.dylib ]; then echo "MEIKOU_REQUIRE_NDI=1" >> "${GITHUB_ENV}"; fi
 
+      - name: Install with the .pkg installer
+        continue-on-error: true
+        run: |
+          # 用使用者會下載的 .pkg 實際安裝到「應用程式」，巡檢就跑安裝好的程式
+          mkdir -p selftest
+          pkg=$(ls out/*.pkg | head -n 1)
+          rc=0; sudo installer -pkg "${pkg}" -target / || rc=$?
+          app="/Applications/Meikou Live Studio.app"
+          installed=false; [ -d "${app}" ] && installed=true
+          sig=false; codesign --verify --deep --strict "${app}" && sig=true
+          receipt=false; pkgutil --pkg-info com.meikou.live-studio && receipt=true
+          exe=$(find "${app}/Contents/MacOS" -type f -perm +111 2>/dev/null | head -n 1)
+          font=false; [ -f "${app}/Contents/Resources/fonts/NotoSansTC-Bold.ttf" ] && font=true
+          cat > selftest/install.json <<JSON
+          {"platform": "macos", "installer_exit": ${rc}, "program_installed": ${installed}, "codesign_valid": ${sig}, "package_receipt": ${receipt}, "font_installed": ${font}}
+          JSON
+          cat selftest/install.json
+          if [ -n "${exe}" ]; then echo "MEIKOU_INSTALLED_EXE=${exe}" >> "${GITHUB_ENV}"; fi
+
       - name: Self test（自動巡檢）
         continue-on-error: true
         run: |
@@ -300,6 +360,7 @@ jobs:
           local sink=$!
           sleep 2
           local exe=$(find "stage/Meikou Live Studio.app/Contents/MacOS" -type f -perm +111 | head -n 1)
+          if [[ -n ${MEIKOU_INSTALLED_EXE} && -x ${MEIKOU_INSTALLED_EXE} ]] { exe=${MEIKOU_INSTALLED_EXE}; echo "self test runs the installed program" }
           echo "exe: ${exe}"
           "${exe}" --selftest --report ${PWD}/selftest/report.json --shots ${PWD}/selftest --rtmp rtmp://127.0.0.1:1935/live &
           local pid=$!
@@ -348,21 +409,34 @@ jobs:
               text = (path + " " + str(r.get("platform", ""))).lower()
               key = "windows" if "windows" in text else "macos"
               found[key] = r
+          installs = {}
+          for path in glob.glob("selftest/**/install.json", recursive=True):
+              j = json.load(open(path, encoding="utf-8-sig"))
+              installs[j.get("platform", "")] = j
           for key in ("windows", "macos"):
               r = found.get(key)
               if not r:
                   print(f"{key}: no report"); ok = False; continue
               print(f"{key}: {r['passed']} passed, {r['failed']} failed, {r['warnings']} warnings")
               ok = ok and r["failed"] == 0 and r["passed"] > 50
+              # 安裝檔實測：每一項都要是 true，安裝程式結束碼要是 0
+              inst = installs.get(key)
+              if not inst:
+                  print(f"{key}: no install.json"); ok = False; continue
+              bad = [k for k, v in inst.items() if (v is False) or (k == "installer_exit" and v != 0)]
+              print(f"{key} install: {inst}")
+              if bad:
+                  print(f"{key} install problems: {bad}"); ok = False
           print("gate:", "pass" if ok else "fail")
           sys.exit(0 if ok else 1)
           PY
 
   release:
     name: Publish pre-release
-    needs: [windows, macos]
-    # 只有 main 分支發布；試編分支（例如 OBS 核心更新）只編譯與巡檢
-    if: ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (needs.windows.result == 'success' || needs.macos.result == 'success') }}
+    needs: [windows, macos, gate]
+    # 只有 main 分支發布；試編分支（例如 OBS 核心更新）只編譯與巡檢。
+    # Windows 與 Mac 的巡檢關卡都通過才發布，避免自動更新把沒通過的版本推給使用者
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.gate.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
