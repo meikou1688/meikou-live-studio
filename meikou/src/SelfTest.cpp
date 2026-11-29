@@ -799,9 +799,9 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		const bool ok = engine.StartRecording(cfg, path.toUtf8().toStdString(), e);
 		if (!rep.Check(QStringLiteral("開始錄影（%1）").arg(label), ok, QString::fromUtf8(e.c_str()), warnOnly))
 			return;
-		// 很忙的機器上，寫檔程式要一段時間才回報寫了多少：最多等 12 秒
+		// 很忙的機器上，寫檔程式要一段時間才回報寫了多少（程式也會看檔案實際大小）：最多等 20 秒
 		uint64_t bytesWhileRecording = 0;
-		waitFor([&] { return (bytesWhileRecording = engine.QueryStats().recordBytes) > 0; }, 12000);
+		waitFor([&] { return (bytesWhileRecording = engine.QueryStats().recordBytes) > 0; }, 20000);
 		pump(4500); // 錄長一點：這段影片後面還要拿來測播放控制
 		rep.Check(QStringLiteral("錄影中有寫入資料（%1）").arg(label), bytesWhileRecording > 0,
 			  QStringLiteral("%1 KB").arg(bytesWhileRecording / 1024), warnOnly);
@@ -880,8 +880,118 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			rep.Check(QStringLiteral("伺服器連不上時回報失敗、不當機"), true, QString::fromUtf8(be.c_str()));
 		}
 		engine.Targets().clear();
+
+		// 推流延遲 2 秒：輸出端回報延遲、資料照樣送出
+		{
+			Target dt;
+			dt.name = "延遲";
+			dt.server = rtmpUrl.toUtf8().toStdString();
+			dt.key = "selftest-delay";
+			engine.Targets().push_back(dt);
+			EncodeConfig dcfg = cfg;
+			dcfg.delaySec = 2;
+			{
+				std::lock_guard<std::mutex> lock(evMutex);
+				events.clear();
+			}
+			std::string de;
+			const bool dok = engine.StartStreaming(dcfg, de);
+			const uint32_t delay = dok && engine.Targets()[0].output ? obs_output_get_active_delay(engine.Targets()[0].output) : 0;
+			const bool flowing = dok && waitFor([&] {
+				engine.QueryStats();
+				return engine.Targets()[0].frames > 30;
+			}, 15000);
+			rep.Check(QStringLiteral("推流延遲 2 秒：設定生效、資料照樣送出"), dok && delay == 2 && flowing,
+				  QStringLiteral("延遲 %1 秒，已送出 %2 幀%3").arg(delay).arg(engine.Targets()[0].frames)
+					  .arg(de.empty() ? QString() : QStringLiteral("；") + QString::fromStdString(de)));
+			engine.StopStreaming();
+			waitFor([&] { return !engine.Streaming(); }, 20000);
+			engine.Targets().clear();
+		}
 	} else {
 		rep.Check(QStringLiteral("推流（沒有指定測試伺服器，略過）"), false, QString(), true);
+	}
+
+	// ------------------------------------------------ SRT／WebRTC 推流
+	rep.Section(QStringLiteral("SRT／WebRTC 推流"));
+	{
+		rep.Check(QStringLiteral("網址決定推流方式"),
+			  ProtocolOf("srt://x:1") == StreamProtocol::Srt && ProtocolOf("RIST://x:1") == StreamProtocol::Srt &&
+				  ProtocolOf("https://x/whip") == StreamProtocol::Whip &&
+				  ProtocolOf("rtmps://x/app") == StreamProtocol::Rtmp &&
+				  ProtocolOf("rtmp://x/app") == StreamProtocol::Rtmp);
+		bool haveMpegts = false, haveWhip = false;
+		const char *oid = nullptr;
+		for (size_t i = 0; obs_enum_output_types(i, &oid); i++) {
+			haveMpegts = haveMpegts || (oid && std::strcmp(oid, "ffmpeg_mpegts_muxer") == 0);
+			haveWhip = haveWhip || (oid && std::strcmp(oid, "whip_output") == 0);
+		}
+		rep.Check(QStringLiteral("SRT 與 WebRTC（WHIP）推流元件都在"), haveMpegts && haveWhip,
+			  QStringLiteral("SRT %1、WHIP %2").arg(haveMpegts ? "有" : "無").arg(haveWhip ? "有" : "無"));
+
+		// SRT 自己推、自己收：本機開一個 SRT 接收端，再推流過去，接收端要收到 1920×1080
+		const int port = 9871;
+		obs_data_t *rs = obs_data_create();
+		obs_data_set_bool(rs, "is_local_file", false);
+		obs_data_set_string(rs, "input", ("srt://0.0.0.0:" + std::to_string(port) + "?mode=listener&latency=200000").c_str());
+		obs_data_set_string(rs, "input_format", "mpegts");
+		obs_data_set_bool(rs, "close_when_inactive", false);
+		obs_data_set_int(rs, "reconnect_delay_sec", 1);
+		Input *rx = engine.AddInput("ffmpeg_source", "SRT 接收（巡檢）", rs);
+		obs_data_release(rs);
+		pump(1000);
+		Target st;
+		st.name = "SRT 巡檢";
+		st.server = "srt://127.0.0.1:" + std::to_string(port) + "?mode=caller&latency=200000";
+		engine.Targets().clear();
+		engine.Targets().push_back(st);
+		EncodeConfig scfg;
+		scfg.encoderId = "obs_x264";
+		scfg.videoKbps = 3000;
+		{
+			std::lock_guard<std::mutex> lock(evMutex);
+			events.clear();
+		}
+		std::string se;
+		const bool sok = engine.StartStreaming(scfg, se);
+		const bool sStarted = sok && waitFor([&] { return eventSeen(0, "started"); }, 15000);
+		rep.Check(QStringLiteral("SRT 推流連上接收端"), sStarted,
+			  QString::fromStdString(se.empty() ? engine.Targets()[0].status : se));
+		const bool sGot = sStarted && rx && waitFor([&] {
+			return obs_source_get_width(rx->source) == 1920 && obs_source_get_height(rx->source) == 1080;
+		}, 20000);
+		rep.Check(QStringLiteral("SRT 接收端收到 1920×1080 畫面"), sGot,
+			  rx ? QStringLiteral("%1×%2").arg(obs_source_get_width(rx->source)).arg(obs_source_get_height(rx->source))
+			     : QStringLiteral("無法建立接收端"));
+		engine.StopStreaming();
+		rep.Check(QStringLiteral("停止 SRT 推流"), waitFor([&] { return !engine.Streaming(); }, 20000));
+		engine.Targets().clear();
+		if (rx)
+			engine.RemoveInput(rx->uid);
+
+		// WebRTC（WHIP）伺服器連不上：要回報失敗、不能當機
+		Target wt;
+		wt.name = "WHIP 巡檢";
+		wt.server = "http://127.0.0.1:9/whip";
+		wt.key = "token";
+		engine.Targets().push_back(wt);
+		{
+			std::lock_guard<std::mutex> lock(evMutex);
+			events.clear();
+		}
+		std::string we;
+		if (engine.StartStreaming(scfg, we)) {
+			const bool reported = waitFor([&] { return eventSeen(0, "failed") || eventSeen(0, "stopped"); }, 20000);
+			if (engine.Streaming())
+				engine.StopStreaming();
+			waitFor([&] { return !engine.Streaming(); }, 20000);
+			rep.Check(QStringLiteral("WebRTC（WHIP）伺服器連不上時回報失敗、不當機"), reported && !engine.Streaming(),
+				  QString::fromUtf8(engine.Targets()[0].status.c_str()));
+		} else {
+			rep.Check(QStringLiteral("WebRTC（WHIP）伺服器連不上時回報失敗、不當機"), !we.empty(),
+				  QString::fromUtf8(we.c_str()));
+		}
+		engine.Targets().clear();
 	}
 
 	// ------------------------------------------------ NDI

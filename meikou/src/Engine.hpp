@@ -96,7 +96,13 @@ struct EncodeConfig {
 	int audioKbps = 160;
 	bool lowLatency = true;
 	bool dynamicBitrate = false;
+	int delaySec = 0; // 推流延遲（秒）；WebRTC 不支援
 };
+
+// 推流方式由網址決定
+enum class StreamProtocol { Rtmp, Srt, Whip };
+StreamProtocol ProtocolOf(const std::string &server);
+const char *ProtocolName(StreamProtocol p);
 
 struct Stats {
 	double cpu = 0.0;
@@ -262,6 +268,7 @@ private:
 
 	obs_encoder_t *videoEncoder_ = nullptr;
 	obs_encoder_t *audioEncoder_ = nullptr;
+	obs_encoder_t *opusEncoder_ = nullptr; // WebRTC（WHIP）用
 	obs_output_t *recordOutput_ = nullptr;
 	obs_output_t *ndiOutput_ = nullptr;
 	std::string ndiName_;

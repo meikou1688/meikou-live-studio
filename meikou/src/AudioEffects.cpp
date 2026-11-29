@@ -22,12 +22,13 @@ obs_source_t *Find(obs_source_t *source, Audio kind) // 有參照，要 release
 	return obs_source_get_filter_by_name(source, Info(kind).name);
 }
 
-// 依固定順序排好我們的濾鏡（使用者用其他工具加的濾鏡不動）
+// 依固定順序排好我們的濾鏡（使用者用其他工具加的濾鏡不動）。
+// libobs 的濾鏡陣列是「最後一個最先處理」，所以最先處理的降噪要排在最後：從限制器往回放到 0、1、2…
 void Reorder(obs_source_t *source)
 {
 	size_t index = 0;
-	for (Audio k : kAllAudio) {
-		obs_source_t *f = Find(source, k);
+	for (auto it = kAllAudio.rbegin(); it != kAllAudio.rend(); ++it) {
+		obs_source_t *f = Find(source, *it);
 		if (!f)
 			continue;
 		obs_source_filter_set_index(source, f, index++);

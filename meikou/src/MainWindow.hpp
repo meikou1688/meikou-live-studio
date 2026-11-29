@@ -154,6 +154,7 @@ private:
 	QPushButton *streamButton_ = nullptr;
 	QPushButton *recordButton_ = nullptr;
 	QLabel *outputStatus_ = nullptr;
+	QSpinBox *delayBox_ = nullptr;
 	QCheckBox *ndiOutBox_ = nullptr;
 	QLineEdit *ndiNameEdit_ = nullptr;
 	QLabel *ndiStatus_ = nullptr;

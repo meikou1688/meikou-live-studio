@@ -12,6 +12,8 @@
 #include <graphics/vec4.h>
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
 #include <cstring>
 #include <functional>
 #include <cmath>
@@ -351,6 +353,10 @@ void Engine::Shutdown()
 	if (audioEncoder_) {
 		obs_encoder_release(audioEncoder_);
 		audioEncoder_ = nullptr;
+	}
+	if (opusEncoder_) {
+		obs_encoder_release(opusEncoder_);
+		opusEncoder_ = nullptr;
 	}
 
 	for (uint32_t i = 0; i < MAX_CHANNELS; i++)
@@ -1554,6 +1560,10 @@ void Engine::ReleaseEncodersIfIdle()
 		obs_encoder_release(audioEncoder_);
 		audioEncoder_ = nullptr;
 	}
+	if (opusEncoder_ && !obs_encoder_active(opusEncoder_)) {
+		obs_encoder_release(opusEncoder_);
+		opusEncoder_ = nullptr;
+	}
 }
 
 int Engine::TargetIndexOf(obs_output_t *out) const
@@ -1562,6 +1572,29 @@ int Engine::TargetIndexOf(obs_output_t *out) const
 		if (targets_[i].output == out)
 			return (int)i;
 	return -1;
+}
+
+StreamProtocol ProtocolOf(const std::string &server)
+{
+	std::string lower = server;
+	std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	if (lower.rfind("srt://", 0) == 0 || lower.rfind("rist://", 0) == 0)
+		return StreamProtocol::Srt;
+	if (lower.rfind("https://", 0) == 0 || lower.rfind("http://", 0) == 0)
+		return StreamProtocol::Whip;
+	return StreamProtocol::Rtmp;
+}
+
+const char *ProtocolName(StreamProtocol p)
+{
+	switch (p) {
+	case StreamProtocol::Srt:
+		return "SRT";
+	case StreamProtocol::Whip:
+		return "WebRTC（WHIP）";
+	default:
+		return "RTMP";
+	}
 }
 
 bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
@@ -1601,8 +1634,28 @@ bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
 		cfg.videoKbps = cap;
 	}
 
+	// WebRTC（WHIP）不能用 B 幀：有 WHIP 目標時一律用低延遲編碼設定；聲音另外用 Opus 編碼
+	bool whip = false;
+	for (const auto &t : targets_)
+		if (t.enabled && !t.server.empty() && ProtocolOf(t.server) == StreamProtocol::Whip)
+			whip = true;
+	if (whip && !cfg.lowLatency) {
+		blog(LOG_INFO, "WHIP target present: using low-latency encoder settings (no B-frames)");
+		cfg.lowLatency = true;
+	}
+
 	if (!EnsureEncoders(cfg, error))
 		return false;
+	if (whip && !opusEncoder_) {
+		obs_data_t *os = obs_data_create();
+		obs_data_set_int(os, "bitrate", std::min(cfg.audioKbps, 160));
+		opusEncoder_ = obs_audio_encoder_create("ffmpeg_opus", "meikou_opus", os, 0, nullptr);
+		obs_data_release(os);
+		if (opusEncoder_)
+			obs_encoder_set_audio(opusEncoder_, obs_get_audio());
+		else
+			blog(LOG_WARNING, "Cannot create the Opus encoder for WHIP");
+	}
 
 	int started = 0;
 	for (auto &t : targets_) {
@@ -1610,27 +1663,44 @@ bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
 			continue;
 		ReleaseTarget(t);
 
+		// 依網址決定推流方式：rtmp(s):// → RTMP；srt:// rist:// → SRT／RIST（MPEG-TS）；http(s):// → WebRTC（WHIP）
+		const StreamProtocol proto = ProtocolOf(t.server);
 		obs_data_t *ss = obs_data_create();
 		obs_data_set_string(ss, "server", t.server.c_str());
-		obs_data_set_string(ss, "key", t.key.c_str());
-		t.service = obs_service_create("rtmp_custom", ("svc:" + t.name).c_str(), ss, nullptr);
+		if (proto == StreamProtocol::Whip)
+			obs_data_set_string(ss, "bearer_token", t.key.c_str());
+		else
+			obs_data_set_string(ss, "key", t.key.c_str()); // SRT：金鑰欄當作 streamid
+		t.service = obs_service_create(proto == StreamProtocol::Whip ? "whip_custom" : "rtmp_custom",
+					       ("svc:" + t.name).c_str(), ss, nullptr);
 		obs_data_release(ss);
 
 		obs_data_t *os = obs_data_create();
-		obs_data_set_bool(os, "dyn_bitrate", cfg.dynamicBitrate);
-		obs_data_set_bool(os, "low_latency_mode_enabled", cfg.lowLatency);
-		t.output = obs_output_create("rtmp_output", ("out:" + t.name).c_str(), os, nullptr);
+		const char *outputId = "rtmp_output";
+		if (proto == StreamProtocol::Srt) {
+			outputId = "ffmpeg_mpegts_muxer";
+		} else if (proto == StreamProtocol::Whip) {
+			outputId = "whip_output";
+		} else {
+			obs_data_set_bool(os, "dyn_bitrate", cfg.dynamicBitrate);
+			obs_data_set_bool(os, "low_latency_mode_enabled", cfg.lowLatency);
+		}
+		t.output = obs_output_create(outputId, ("out:" + t.name).c_str(), os, nullptr);
 		obs_data_release(os);
 
-		if (!t.service || !t.output) {
-			t.status = "無法建立推流元件";
+		obs_encoder_t *audioEnc = proto == StreamProtocol::Whip ? opusEncoder_ : audioEncoder_;
+		if (!t.service || !t.output || !audioEnc) {
+			t.status = std::string("無法建立 ") + ProtocolName(proto) + " 推流元件";
 			ReleaseTarget(t);
 			continue;
 		}
 		obs_output_set_video_encoder(t.output, videoEncoder_);
-		obs_output_set_audio_encoder(t.output, audioEncoder_, 0);
+		obs_output_set_audio_encoder(t.output, audioEnc, 0);
 		obs_output_set_service(t.output, t.service);
 		obs_output_set_reconnect_settings(t.output, 20, 3);
+		// 推流延遲：觀眾看到的畫面晚 N 秒；斷線重連時保留延遲，不會跳掉
+		if (cfg.delaySec > 0 && proto != StreamProtocol::Whip)
+			obs_output_set_delay(t.output, (uint32_t)cfg.delaySec, OBS_OUTPUT_DELAY_PRESERVE);
 
 		signal_handler_t *sh = obs_output_get_signal_handler(t.output);
 		signal_handler_connect(sh, "start", OnOutputStart, this);
@@ -1772,8 +1842,14 @@ Stats Engine::QueryStats()
 	s.recording = Recording();
 	s.streamStartNs = streamStart_;
 	s.recordStartNs = recordStart_;
-	if (s.recording)
+	if (s.recording) {
 		s.recordBytes = obs_output_get_total_bytes(recordOutput_);
+		// 很忙的電腦上，寫檔程式回報的位元數會晚一點才更新：同時看檔案實際大小，取比較大的
+		std::error_code ec;
+		const auto onDisk = std::filesystem::file_size(std::filesystem::u8path(recordPath_), ec);
+		if (!ec && onDisk > s.recordBytes)
+			s.recordBytes = onDisk;
+	}
 
 	uint64_t now = os_gettime_ns();
 	for (auto &t : targets_) {

@@ -88,6 +88,8 @@ const PlatformPreset kPlatforms[] = {
 	{"YouTube（RTMPS 加密）", "rtmps://a.rtmps.youtube.com:443/live2"},
 	{"Facebook", "rtmps://live-api-s.facebook.com:443/rtmp/"},
 	{"Twitch", "rtmp://live.twitch.tv/app"},
+	{"SRT（自訂伺服器，網路不穩時較不易斷）", "srt://"},
+	{"WebRTC／WHIP（自訂，超低延遲）", "https://"},
 	{"自訂 RTMP／RTMPS", ""},
 };
 
@@ -814,11 +816,18 @@ QWidget *MainWindow::BuildOutputTab()
 	lowLatencyBox_ = new QCheckBox(QStringLiteral("低延遲（互動直播建議開啟）"));
 	lowLatencyBox_->setChecked(true);
 	dynBitrateBox_ = new QCheckBox(QStringLiteral("網路壅塞時自動降碼率"));
+	delayBox_ = new QSpinBox;
+	delayBox_->setRange(0, 600);
+	delayBox_->setSuffix(QStringLiteral(" 秒"));
+	delayBox_->setSpecialValueText(QStringLiteral("不延遲"));
+	delayBox_->setToolTip(QStringLiteral("觀眾看到的畫面會晚幾秒，現場出狀況時來得及切走；斷線重連時延遲會保留。\n"
+					     "WebRTC（WHIP）不支援延遲。開始推流後不能更改。"));
 	ef->addRow(QStringLiteral("編碼器"), encoderBox_);
 	ef->addRow(QStringLiteral("視訊碼率"), bitrateBox_);
 	ef->addRow(QStringLiteral("幀率"), fpsBox_);
 	ef->addRow(QString(), lowLatencyBox_);
 	ef->addRow(QString(), dynBitrateBox_);
+	ef->addRow(QStringLiteral("推流延遲"), delayBox_);
 	v->addWidget(eg);
 
 	auto *btns = new QHBoxLayout;
@@ -1859,9 +1868,13 @@ void MainWindow::RebuildTargets()
 		for (const auto &p : kPlatforms)
 			plat->addItem(QString::fromUtf8(p.name), QString::fromUtf8(p.server));
 		int idx = plat->count() - 1;
-		for (int i = 0; i < plat->count() - 1; i++)
-			if (plat->itemData(i).toString() == Q(ts[r].server))
+		for (int i = 0; i < plat->count() - 1; i++) {
+			const QString pv = plat->itemData(i).toString();
+			// 完整網址要一樣；只有開頭（srt://、https://）的選項比對開頭
+			if (pv == Q(ts[r].server) ||
+			    (pv.endsWith(QStringLiteral("://")) && Q(ts[r].server).startsWith(pv, Qt::CaseInsensitive)))
 				idx = i;
+		}
 		plat->setCurrentIndex(idx);
 		auto *status = new QLabel(Q(ts[r].status));
 		status->setObjectName(QStringLiteral("hint"));
@@ -1888,7 +1901,8 @@ void MainWindow::RebuildTargets()
 		dv->setSpacing(4);
 		dv->addWidget(new QLabel(QStringLiteral("伺服器網址")));
 		auto *server = new QLineEdit(Q(ts[r].server));
-		server->setPlaceholderText(QStringLiteral("rtmp://… 或 rtmps://…"));
+		server->setPlaceholderText(QStringLiteral("rtmp://、rtmps://、srt://（SRT）或 https://（WebRTC／WHIP）"));
+		server->setToolTip(QStringLiteral("網址開頭決定推流方式：rtmp(s):// 用 RTMP；srt://、rist:// 用 SRT；https:// 用 WebRTC（WHIP）"));
 		server->setClearButtonEnabled(true);
 		dv->addWidget(server);
 		dv->addSpacing(4);
@@ -1896,7 +1910,7 @@ void MainWindow::RebuildTargets()
 		auto *keyRow = new QHBoxLayout;
 		auto *key = new QLineEdit(Q(ts[r].key));
 		key->setEchoMode(QLineEdit::Password);
-		key->setPlaceholderText(QStringLiteral("貼上串流金鑰"));
+		key->setPlaceholderText(QStringLiteral("貼上串流金鑰（SRT 填 streamid、WHIP 填 Bearer token，沒有就留空）"));
 		auto *show = new QPushButton(QStringLiteral("顯示"));
 		show->setCheckable(true);
 		show->setToolTip(QStringLiteral("暫時顯示金鑰內容，方便核對"));
@@ -2023,6 +2037,7 @@ EncodeConfig MainWindow::CurrentEncodeConfig() const
 	cfg.videoKbps = bitrateBox_->value();
 	cfg.lowLatency = lowLatencyBox_->isChecked();
 	cfg.dynamicBitrate = dynBitrateBox_->isChecked();
+	cfg.delaySec = delayBox_->value();
 	return cfg;
 }
 
@@ -2185,6 +2200,7 @@ void MainWindow::UpdateStats()
 	fpsBox_->setEnabled(!busy);
 	lowLatencyBox_->setEnabled(!busy);
 	dynBitrateBox_->setEnabled(!busy);
+	delayBox_->setEnabled(!busy);
 	targetBox_->setEnabled(!s.streaming);
 
 	statsLabel_->setText(QStringLiteral("CPU %1%　%2 fps　渲染掉格 %3　編碼掉格 %4")
@@ -2222,6 +2238,7 @@ void MainWindow::LoadSettings()
 	bitrateBox_->setValue(st.value("output/kbps", 6000).toInt());
 	lowLatencyBox_->setChecked(st.value("output/lowLatency", true).toBool());
 	dynBitrateBox_->setChecked(st.value("output/dynBitrate", false).toBool());
+	delayBox_->setValue(st.value("output/delaySec", 0).toInt());
 	// main.cpp 已依這個設定啟動視訊，這裡只同步畫面上的選項
 	appliedFpsIndex_ = std::clamp(st.value("output/fpsIndex", 3).toInt(), 0, kFpsCount - 1);
 	fpsBox_->setCurrentIndex(appliedFpsIndex_);
@@ -2258,6 +2275,7 @@ void MainWindow::SaveSettings()
 	st.setValue("output/kbps", bitrateBox_->value());
 	st.setValue("output/lowLatency", lowLatencyBox_->isChecked());
 	st.setValue("output/dynBitrate", dynBitrateBox_->isChecked());
+	st.setValue("output/delaySec", delayBox_->value());
 	st.setValue("output/fpsIndex", appliedFpsIndex_);
 	st.setValue("ndi/outputEnabled", ndiOutBox_->isChecked());
 	st.setValue("ndi/outputName", ndiNameEdit_->text().trimmed());
