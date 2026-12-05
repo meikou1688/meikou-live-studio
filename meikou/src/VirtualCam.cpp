@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <cstdio>
 #include <atomic>
+#include <vector>
 #include "shared-memory-queue.h"
 #endif
 
@@ -37,6 +38,9 @@ struct VcamOut {
 	video_queue_t *vq = nullptr;
 	std::atomic<bool> active{false};
 	std::atomic<bool> stopping{false};
+	uint32_t cx = 0, cy = 0;
+	uint64_t frames = 0;
+	std::vector<uint8_t> packed; // 畫面每一行有補齊位元組時，先排成緊密的 NV12 再寫進共用記憶體
 };
 
 void Deactivate(VcamOut *v)
@@ -77,6 +81,9 @@ bool StartOut(void *data)
 	vsi.width = width;
 	vsi.height = height;
 	obs_output_set_video_conversion(v->output, &vsi);
+	v->cx = width;
+	v->cy = height;
+	v->frames = 0;
 	v->active = true;
 	v->stopping = false;
 	blog(LOG_INFO, "[vcam] output started %ux%u", width, height);
@@ -99,7 +106,28 @@ void RawVideo(void *data, struct video_data *frame)
 		Deactivate(v);
 		return;
 	}
-	video_queue_write(v->vq, frame->data, frame->linesize, frame->timestamp);
+	// OBS 的 video_queue_write 假設每一行剛好是畫面寬度（linesize × 高度 正好塞滿共用記憶體的一格）。
+	// 行距比寬度大時直接寫會超出那一格，所以先排成緊密的 NV12。
+	const uint32_t cx = v->cx, cy = v->cy;
+	if (v->frames++ == 0)
+		blog(LOG_INFO, "[vcam] first frame: linesize %u/%u for %ux%u", frame->linesize[0], frame->linesize[1], cx,
+		     cy);
+	if (!frame->data[0] || !frame->data[1] || frame->linesize[0] < cx || frame->linesize[1] < cx)
+		return; // 不是預期的 NV12 畫面：略過這一格，不要寫壞記憶體
+	if (frame->linesize[0] == cx && frame->linesize[1] == cx) {
+		video_queue_write(v->vq, frame->data, frame->linesize, frame->timestamp);
+		return;
+	}
+	const size_t ySize = (size_t)cx * cy;
+	v->packed.resize(ySize + ySize / 2);
+	uint8_t *dst = v->packed.data();
+	for (uint32_t y = 0; y < cy; y++)
+		memcpy(dst + (size_t)y * cx, frame->data[0] + (size_t)y * frame->linesize[0], cx);
+	for (uint32_t y = 0; y < cy / 2; y++)
+		memcpy(dst + ySize + (size_t)y * cx, frame->data[1] + (size_t)y * frame->linesize[1], cx);
+	uint8_t *planes[2] = {dst, dst + ySize};
+	uint32_t lines[2] = {cx, cx};
+	video_queue_write(v->vq, planes, lines, frame->timestamp);
 }
 
 } // namespace

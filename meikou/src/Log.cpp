@@ -8,8 +8,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <dbghelp.h>
+#include <csignal>
+#include <cstdlib>
+#include <exception>
 #else
 #include <csignal>
+#include <exception>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -149,39 +153,56 @@ void DescribeAddress(HANDLE process, DWORD64 addr, char *out, size_t outSize)
 		snprintf(out, outSize, "%s+0x%llx", shortName, (unsigned long long)(addr - base));
 }
 
-LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep)
+// 寫下一段當機紀錄：標題、（有例外時）例外碼與位址、呼叫順序
+void DumpCrash(const char *title, EXCEPTION_POINTERS *ep)
 {
-	static std::atomic<bool> once{false};
-	if (once.exchange(true))
-		return EXCEPTION_CONTINUE_SEARCH;
-
+	// 寫紀錄的過程本身又出錯時不要再進來（避免同一條執行緒卡死）
+	thread_local bool inDump = false;
+	if (inDump)
+		return;
+	inDump = true;
+	struct Reset {
+		~Reset() { inDump = false; }
+	} reset;
+	static std::recursive_mutex dumpMutex;
+	std::lock_guard<std::recursive_mutex> lock(dumpMutex);
+	static bool symInit = false;
 	HANDLE process = GetCurrentProcess();
-	// 符號：程式所在資料夾，另外可用 MEIKOU_SYMBOL_PATH 指定（自動巡檢用編譯資料夾的 .pdb）
-	char exeDir[MAX_PATH] = {};
-	GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
-	if (char *slash = strrchr(exeDir, '\\'))
-		*slash = '\0';
-	char searchPath[4096] = {};
-	char extra[3000] = {};
-	GetEnvironmentVariableA("MEIKOU_SYMBOL_PATH", extra, sizeof(extra));
-	snprintf(searchPath, sizeof(searchPath), "%s%s%s", exeDir, extra[0] ? ";" : "", extra);
-	SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
-	SymInitialize(process, searchPath, TRUE);
+	if (!symInit) {
+		symInit = true;
+		// 符號：程式所在資料夾，另外可用 MEIKOU_SYMBOL_PATH 指定（自動巡檢用編譯資料夾的 .pdb）
+		char exeDir[MAX_PATH] = {};
+		GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
+		if (char *slash = strrchr(exeDir, '\\'))
+			*slash = '\0';
+		char searchPath[4096] = {};
+		char extra[3000] = {};
+		GetEnvironmentVariableA("MEIKOU_SYMBOL_PATH", extra, sizeof(extra));
+		snprintf(searchPath, sizeof(searchPath), "%s%s%s", exeDir, extra[0] ? ";" : "", extra);
+		SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
+		SymInitialize(process, searchPath, TRUE);
+	}
 
 	char line[1400];
 	char where[1024];
-	const EXCEPTION_RECORD *er = ep->ExceptionRecord;
-	DescribeAddress(process, (DWORD64)er->ExceptionAddress, where, sizeof(where));
-	snprintf(line, sizeof(line), "\n[crash] 程式當機：例外 0x%08lx，位置 %s，執行緒 %lu\n", (unsigned long)er->ExceptionCode,
-		 where, (unsigned long)GetCurrentThreadId());
+	snprintf(line, sizeof(line), "\n[crash] %s（執行緒 %lu）\n", title, (unsigned long)GetCurrentThreadId());
 	CrashWrite(line);
-	if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2) {
-		snprintf(line, sizeof(line), "[crash] %s 位址 0x%llx\n", er->ExceptionInformation[0] ? "寫入" : "讀取",
-			 (unsigned long long)er->ExceptionInformation[1]);
+	CONTEXT ctx;
+	if (ep) {
+		const EXCEPTION_RECORD *er = ep->ExceptionRecord;
+		DescribeAddress(process, (DWORD64)er->ExceptionAddress, where, sizeof(where));
+		snprintf(line, sizeof(line), "[crash] 例外 0x%08lx，位置 %s\n", (unsigned long)er->ExceptionCode, where);
 		CrashWrite(line);
+		if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2) {
+			snprintf(line, sizeof(line), "[crash] %s 位址 0x%llx\n", er->ExceptionInformation[0] ? "寫入" : "讀取",
+				 (unsigned long long)er->ExceptionInformation[1]);
+			CrashWrite(line);
+		}
+		ctx = *ep->ContextRecord;
+	} else {
+		RtlCaptureContext(&ctx);
 	}
 
-	CONTEXT ctx = *ep->ContextRecord;
 	STACKFRAME64 frame = {};
 #if defined(_M_X64)
 	const DWORD machine = IMAGE_FILE_MACHINE_AMD64;
@@ -210,7 +231,84 @@ LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep)
 		CrashWrite(line);
 	}
 	FlushFileBuffers(g_crashFile);
+}
+
+LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep)
+{
+	static std::atomic<bool> once{false};
+	if (!once.exchange(true))
+		DumpCrash("程式當機", ep);
 	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+bool IsFatalCode(DWORD code)
+{
+	switch (code) {
+	case EXCEPTION_ACCESS_VIOLATION:
+	case EXCEPTION_ILLEGAL_INSTRUCTION:
+	case EXCEPTION_INT_DIVIDE_BY_ZERO:
+	case EXCEPTION_PRIV_INSTRUCTION:
+	case EXCEPTION_IN_PAGE_ERROR:
+	case 0xC0000374: // 記憶體（heap）損壞
+	case 0xC0000409: // 緩衝區溢位保護
+		return true;
+	default:
+		return false;
+	}
+}
+
+// 第一時間記下嚴重的例外：其他元件（顯示卡、擷取卡驅動、外掛）可能換掉上面的當機處理，這裡一定會先執行。
+// 只記錄、不處理；真的有程式自己接住的話，紀錄會標明「可能已被處理」。
+LONG WINAPI FirstChance(EXCEPTION_POINTERS *ep)
+{
+	static std::atomic<int> count{0};
+	const DWORD code = ep->ExceptionRecord->ExceptionCode;
+	if (code == EXCEPTION_STACK_OVERFLOW) {
+		// 堆疊已經用完，只寫最少的資訊
+		if (count.fetch_add(1) < 5)
+			CrashWrite("\n[crash] 堆疊溢位（遞迴太深）\n");
+		return EXCEPTION_CONTINUE_SEARCH;
+	}
+	if (IsFatalCode(code) && count.fetch_add(1) < 5)
+		DumpCrash("偵測到嚴重例外（如果程式接著關閉，就是這裡；也可能已被處理）", ep);
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void OnTerminate()
+{
+	const char *what = "未知";
+	std::string msg;
+	if (std::exception_ptr e = std::current_exception()) {
+		try {
+			std::rethrow_exception(e);
+		} catch (const std::exception &ex) {
+			msg = ex.what();
+			what = msg.c_str();
+		} catch (...) {
+			what = "不是 std::exception";
+		}
+	}
+	char title[700];
+	snprintf(title, sizeof(title), "程式結束：沒有被處理的 C++ 例外（%s）", what);
+	DumpCrash(title, nullptr);
+	std::abort();
+}
+
+void OnAbort(int)
+{
+	DumpCrash("程式結束：abort()", nullptr);
+}
+
+void OnInvalidParameter(const wchar_t *, const wchar_t *, const wchar_t *, unsigned int, uintptr_t)
+{
+	DumpCrash("程式結束：C 函式庫收到不正確的參數", nullptr);
+	TerminateProcess(GetCurrentProcess(), 0xC000000D);
+}
+
+void OnPureCall()
+{
+	DumpCrash("程式結束：呼叫了已經不存在的物件（pure virtual call）", nullptr);
+	TerminateProcess(GetCurrentProcess(), 0xC0000025);
 }
 
 void InstallCrashHandler(const std::filesystem::path &file)
@@ -218,6 +316,12 @@ void InstallCrashHandler(const std::filesystem::path &file)
 	g_crashFile = CreateFileW(file.wstring().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 				  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 	SetUnhandledExceptionFilter(CrashFilter);
+	AddVectoredExceptionHandler(1, FirstChance);
+	std::set_terminate(OnTerminate);
+	signal(SIGABRT, OnAbort);
+	_set_invalid_parameter_handler(OnInvalidParameter);
+	_set_purecall_handler(OnPureCall);
+	_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
 }
 #else
 int g_crashFd = -1;
@@ -246,8 +350,30 @@ void CrashSignal(int sig)
 	raise(sig);
 }
 
+void OnTerminateMac()
+{
+	CrashWriteFd("\n[crash] 程式結束：沒有被處理的 C++ 例外");
+	if (std::exception_ptr e = std::current_exception()) {
+		try {
+			std::rethrow_exception(e);
+		} catch (const std::exception &ex) {
+			CrashWriteFd("（");
+			CrashWriteFd(ex.what());
+			CrashWriteFd("）");
+		} catch (...) {
+		}
+	}
+	CrashWriteFd("\n");
+	void *frames[64];
+	const int n = backtrace(frames, 64);
+	if (g_crashFd >= 0)
+		backtrace_symbols_fd(frames, n, g_crashFd);
+	std::abort();
+}
+
 void InstallCrashHandler(const std::filesystem::path &file)
 {
+	std::set_terminate(OnTerminateMac);
 	g_crashFd = open(file.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0644);
 	for (int sig : {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE})
 		signal(sig, CrashSignal);
