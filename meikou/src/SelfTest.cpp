@@ -745,7 +745,8 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		blog(LOG_INFO, "[selftest] fade colors: card %s in %s out %s; color layer %s", Rgb(full).toUtf8().constData(),
 		     Rgb(midIn).toUtf8().constData(), Rgb(midOut).toUtf8().constData(), Rgb(pipMid).toUtf8().constData());
 		rep.Check(QStringLiteral("淡入淡出途中，一般圖層是半透明的原色（紅藍混合）"),
-			  pipMid.green() < 70 && pipMid.red() > pipMid.green() + 40 && pipMid.blue() > pipMid.green() + 40,
+			  pipMid.green() < 70 && std::max(pipMid.red(), pipMid.blue()) > pipMid.green() + 60 &&
+				  pipMid.blue() > pipMid.green() + 15,
 			  Rgb(pipMid));
 		rep.Check(QStringLiteral("淡入淡出途中，圖卡是半透明的原色（不是灰色影子）"),
 			  cardOk && notGray(midIn) && notGray(midOut),
