@@ -565,7 +565,8 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		engine.TargetRect(dupBase, e);
 		const float ar = (e.x1 - e.x0) / std::max(1.0f, e.y1 - e.y0);
 		rep.Check(QStringLiteral("右鍵「恢復原始比例」：回到原始比例、留在原本的方框裡"),
-			  !engine.IsStretched(dupBase) && e.x0 >= d.x0 - 2 && e.x1 <= d.x1 + 2 && e.y0 >= d.y0 - 2 && e.y1 <= d.y1 + 2,
+			  !engine.IsStretched(dupBase) && e.x0 >= d.x0 - 2 && e.x1 <= d.x1 + 2 && e.y0 >= d.y0 - 2 && e.y1 <= d.y1 + 2 &&
+				  std::fabs(ar - 16.0f / 9.0f) < 0.02f,
 			  QStringLiteral("%1（顯示比例 %2）").arg(RectText(e)).arg(ar, 0, 'f', 3));
 	}
 	engine.LayerFill(dupBase);

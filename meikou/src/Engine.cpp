@@ -1381,7 +1381,15 @@ void Engine::LayerKeepAspect(const EditTarget &t)
 	const CanvasRect r = ItemRect(items[0]);
 	for (obs_sceneitem_t *item : items) {
 		if (obs_sceneitem_get_bounds_type(item) == OBS_BOUNDS_STRETCH) {
-			// 留在同一個方框裡，等比例放進去（置中）
+			// 等比例放進目前的方框，方框縮成內容大小（選取框貼著畫面，不留空白）
+			struct vec2 b;
+			obs_sceneitem_get_bounds(item, &b);
+			float cw, ch;
+			if (ContentSize(item, cw, ch)) {
+				const float s = std::min(b.x / cw, b.y / ch);
+				vec2_set(&b, std::max(8.0f, cw * s), std::max(8.0f, ch * s));
+				obs_sceneitem_set_bounds(item, &b);
+			}
 			obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);
 			obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
 		} else if (obs_sceneitem_get_bounds_type(item) == OBS_BOUNDS_NONE) {
