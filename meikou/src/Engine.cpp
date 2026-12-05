@@ -715,6 +715,8 @@ Input *Engine::DuplicateScene(const std::string &uid)
 			const CanvasRect r = ItemRect(item);
 			if (obs_sceneitem_t *n = AddLayer(copy, in.get(), true)) {
 				SetLayerBox(n, r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+				if (obs_sceneitem_get_bounds_type(item) == OBS_BOUNDS_STRETCH)
+					obs_sceneitem_set_bounds_type(n, OBS_BOUNDS_STRETCH);
 				obs_sceneitem_set_visible(n, obs_sceneitem_visible(item));
 			}
 			break;
@@ -1122,12 +1124,15 @@ void Engine::RenderPreview(float handleSize)
 		edge(rect.x0 - t, rect.y0, rect.x0, rect.y1, false);
 		edge(rect.x1, rect.y0, rect.x1 + t, rect.y1, false);
 
-		// 四個角的縮放控制點
+		// 縮放控制點：四個角（等比例，按住 Shift 自由縮放）＋四邊中間（只拉寬或拉高）
 		const float h = handleSize * 0.5f;
-		const float cx[4] = {rect.x0, rect.x1, rect.x1, rect.x0};
-		const float cy[4] = {rect.y0, rect.y0, rect.y1, rect.y1};
-		for (int i = 0; i < 4; i++)
-			quad(cx[i] - h, cy[i] - h, cx[i] + h, cy[i] + h);
+		const float mxp = (rect.x0 + rect.x1) * 0.5f, myp = (rect.y0 + rect.y1) * 0.5f;
+		const float cx[8] = {rect.x0, rect.x1, rect.x1, rect.x0, mxp, rect.x1, mxp, rect.x0};
+		const float cy[8] = {rect.y0, rect.y0, rect.y1, rect.y1, rect.y0, myp, rect.y1, myp};
+		for (int i = 0; i < 8; i++) {
+			const float hs = i < 4 ? h : h * 0.8f;
+			quad(cx[i] - hs, cy[i] - hs, cx[i] + hs, cy[i] + hs);
+		}
 	}
 }
 
@@ -1231,6 +1236,63 @@ void ScaleItem(obs_sceneitem_t *item, float factor)
 	}
 }
 
+void ScaleItemXY(obs_sceneitem_t *item, float fx, float fy)
+{
+	if (obs_sceneitem_get_bounds_type(item) != OBS_BOUNDS_NONE) {
+		struct vec2 b;
+		obs_sceneitem_get_bounds(item, &b);
+		vec2_set(&b, std::max(8.0f, b.x * fx), std::max(8.0f, b.y * fy));
+		obs_sceneitem_set_bounds(item, &b);
+	} else {
+		struct vec2 sc;
+		obs_sceneitem_get_scale(item, &sc);
+		vec2_set(&sc, std::clamp(sc.x * fx, 0.02f, 20.0f), std::clamp(sc.y * fy, 0.02f, 20.0f));
+		obs_sceneitem_set_scale(item, &sc);
+	}
+}
+
+// 畫面內容實際的大小（扣掉裁切）
+bool ContentSize(obs_sceneitem_t *item, float &cw, float &ch)
+{
+	obs_source_t *src = obs_sceneitem_get_source(item);
+	struct obs_sceneitem_crop crop;
+	obs_sceneitem_get_crop(item, &crop);
+	cw = (float)obs_source_get_width(src) - (float)(crop.left + crop.right);
+	ch = (float)obs_source_get_height(src) - (float)(crop.top + crop.bottom);
+	return cw > 0.0f && ch > 0.0f;
+}
+
+// 等比例的方框改成「拉伸」，方框縮到畫面內容實際的位置與大小，所以開始自由縮放時畫面不會跳動
+void MakeStretchable(obs_sceneitem_t *item)
+{
+	const obs_bounds_type type = obs_sceneitem_get_bounds_type(item);
+	if (type == OBS_BOUNDS_NONE || type == OBS_BOUNDS_STRETCH)
+		return;
+	const CanvasRect before = ItemRect(item);
+	struct vec2 b;
+	obs_sceneitem_get_bounds(item, &b);
+	float w = b.x, h = b.y, cw = 0, ch = 0;
+	if (ContentSize(item, cw, ch) && (type == OBS_BOUNDS_SCALE_INNER || type == OBS_BOUNDS_MAX_ONLY)) {
+		float s = std::min(b.x / cw, b.y / ch);
+		if (type == OBS_BOUNDS_MAX_ONLY)
+			s = std::min(s, 1.0f);
+		w = cw * s;
+		h = ch * s;
+	}
+	vec2_set(&b, std::max(8.0f, w), std::max(8.0f, h));
+	obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_STRETCH);
+	obs_sceneitem_set_bounds(item, &b);
+	// 內容原本在方框中間：移過去
+	const CanvasRect after = ItemRect(item);
+	const float wantX = before.x0 + ((before.x1 - before.x0) - (after.x1 - after.x0)) * 0.5f;
+	const float wantY = before.y0 + ((before.y1 - before.y0) - (after.y1 - after.y0)) * 0.5f;
+	struct vec2 pos;
+	obs_sceneitem_get_pos(item, &pos);
+	pos.x += wantX - after.x0;
+	pos.y += wantY - after.y0;
+	obs_sceneitem_set_pos(item, &pos);
+}
+
 void CornerOf(const CanvasRect &r, int corner, float &x, float &y)
 {
 	x = (corner == 0 || corner == 3) ? r.x0 : r.x1;
@@ -1238,26 +1300,101 @@ void CornerOf(const CanvasRect &r, int corner, float &x, float &y)
 }
 } // namespace
 
-void Engine::ResizeTarget(const EditTarget &t, int corner, float mx, float my)
+void Engine::ResizeTarget(const EditTarget &t, int handle, float mx, float my, bool freeform)
+{
+	auto items = TargetItems(t);
+	if (items.empty() || !items[0] || handle < 0 || handle > 7)
+		return;
+	const bool edge = handle >= 4;
+	if (edge || freeform)
+		for (obs_sceneitem_t *item : items)
+			MakeStretchable(item);
+	const CanvasRect r = ItemRect(items[0]);
+	const float w = r.x1 - r.x0, h = r.y1 - r.y0;
+	if (w < 1.0f || h < 1.0f)
+		return;
+
+	if (!edge && !freeform) {
+		// 對角固定不動，等比例縮放
+		const int anchor = (handle + 2) % 4;
+		float ax, ay;
+		CornerOf(r, anchor, ax, ay);
+		float factor = std::max(std::fabs(mx - ax) / w, std::fabs(my - ay) / h);
+		factor = std::clamp(factor, 24.0f / std::min(w, h), 8000.0f / std::max(w, h));
+		for (obs_sceneitem_t *item : items)
+			ScaleItem(item, factor);
+		float nx, ny;
+		CornerOf(ItemRect(items[0]), anchor, nx, ny);
+		MoveTarget(t, ax - nx, ay - ny);
+		return;
+	}
+
+	// 自由縮放：對邊（或對角）固定，拖到哪裡就到哪裡；最小 24、最大 8000 像素
+	const float minSize = 24.0f, maxSize = 8000.0f;
+	float x0 = r.x0, y0 = r.y0, x1 = r.x1, y1 = r.y1;
+	const bool left = handle == 0 || handle == 3 || handle == 7;
+	const bool right = handle == 1 || handle == 2 || handle == 5;
+	const bool top = handle == 0 || handle == 1 || handle == 4;
+	const bool bottom = handle == 2 || handle == 3 || handle == 6;
+	if (left)
+		x0 = std::clamp(mx, r.x1 - maxSize, r.x1 - minSize);
+	if (right)
+		x1 = std::clamp(mx, r.x0 + minSize, r.x0 + maxSize);
+	if (top)
+		y0 = std::clamp(my, r.y1 - maxSize, r.y1 - minSize);
+	if (bottom)
+		y1 = std::clamp(my, r.y0 + minSize, r.y0 + maxSize);
+	const float fx = (x1 - x0) / w, fy = (y1 - y0) / h;
+	for (obs_sceneitem_t *item : items)
+		ScaleItemXY(item, fx, fy);
+	const CanvasRect n = ItemRect(items[0]);
+	MoveTarget(t, x0 - n.x0, y0 - n.y0);
+}
+
+bool Engine::IsStretched(const EditTarget &t)
+{
+	auto items = TargetItems(t);
+	if (items.empty() || !items[0])
+		return false;
+	obs_sceneitem_t *item = items[0];
+	const obs_bounds_type type = obs_sceneitem_get_bounds_type(item);
+	if (type == OBS_BOUNDS_STRETCH) {
+		float cw, ch;
+		struct vec2 b;
+		obs_sceneitem_get_bounds(item, &b);
+		if (!ContentSize(item, cw, ch))
+			return true;
+		return std::fabs((b.x / b.y) - (cw / ch)) > 0.01f * (cw / ch);
+	}
+	if (type != OBS_BOUNDS_NONE)
+		return false;
+	struct vec2 sc;
+	obs_sceneitem_get_scale(item, &sc);
+	return std::fabs(sc.x - sc.y) > 0.005f * std::max(std::fabs(sc.x), std::fabs(sc.y));
+}
+
+void Engine::LayerKeepAspect(const EditTarget &t)
 {
 	auto items = TargetItems(t);
 	if (items.empty() || !items[0])
 		return;
 	const CanvasRect r = ItemRect(items[0]);
-	const float w = r.x1 - r.x0, h = r.y1 - r.y0;
-	if (w < 1.0f || h < 1.0f)
-		return;
-	// 對角固定不動，等比例縮放
-	const int anchor = (corner + 2) % 4;
-	float ax, ay;
-	CornerOf(r, anchor, ax, ay);
-	float factor = std::max(std::fabs(mx - ax) / w, std::fabs(my - ay) / h);
-	factor = std::clamp(factor, 24.0f / std::min(w, h), 8000.0f / std::max(w, h));
-	for (obs_sceneitem_t *item : items)
-		ScaleItem(item, factor);
-	float nx, ny;
-	CornerOf(ItemRect(items[0]), anchor, nx, ny);
-	MoveTarget(t, ax - nx, ay - ny);
+	for (obs_sceneitem_t *item : items) {
+		if (obs_sceneitem_get_bounds_type(item) == OBS_BOUNDS_STRETCH) {
+			// 留在同一個方框裡，等比例放進去（置中）
+			obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);
+			obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
+		} else if (obs_sceneitem_get_bounds_type(item) == OBS_BOUNDS_NONE) {
+			struct vec2 sc;
+			obs_sceneitem_get_scale(item, &sc);
+			const float s = std::min(sc.x, sc.y);
+			vec2_set(&sc, s, s);
+			obs_sceneitem_set_scale(item, &sc);
+		}
+	}
+	// 用縮小的那一邊，所以中心對齊原本的方框
+	const CanvasRect n = ItemRect(items[0]);
+	MoveTarget(t, (r.x0 + r.x1 - n.x0 - n.x1) * 0.5f, (r.y0 + r.y1 - n.y0 - n.y1) * 0.5f);
 }
 
 void Engine::ScaleTarget(const EditTarget &t, float factor)
@@ -2177,6 +2314,8 @@ std::string Engine::SaveProjectJson() const
 				obs_data_set_double(l, "y", r.y0);
 				obs_data_set_double(l, "w", r.x1 - r.x0);
 				obs_data_set_double(l, "h", r.y1 - r.y0);
+				if (obs_sceneitem_get_bounds_type(item) == OBS_BOUNDS_STRETCH)
+					obs_data_set_bool(l, "stretch", true); // 自由縮放過（不保持比例）
 				obs_data_set_bool(l, "visible", obs_sceneitem_visible(item));
 				obs_data_array_push_back(layers, l);
 				obs_data_release(l);
@@ -2277,6 +2416,8 @@ void Engine::LoadProjectJson(const std::string &json)
 			return;
 		SetLayerBox(item, (float)obs_data_get_double(l, "x"), (float)obs_data_get_double(l, "y"),
 			    (float)obs_data_get_double(l, "w"), (float)obs_data_get_double(l, "h"));
+		if (obs_data_get_bool(l, "stretch"))
+			obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_STRETCH);
 		if (obs_data_has_user_value(l, "visible"))
 			obs_sceneitem_set_visible(item, obs_data_get_bool(l, "visible"));
 	};

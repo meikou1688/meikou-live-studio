@@ -55,7 +55,7 @@ private:
 	QRectF ComputeView() const;
 	void Mapping(float pixelW, float pixelH, float &scale, float &left, float &top) const;
 	float CanvasPerPixel() const;
-	int HitHandle(float x, float y) const; // 目前選取物件的哪個角（-1 表示沒有）
+	int HitHandle(float x, float y) const; // 目前選取物件的哪個控制點：0–3 角、4–7 邊（-1 表示沒有）
 	void ShowContextMenu(const QPoint &globalPos, const EditTarget &t);
 	static void Draw(void *param, uint32_t cx, uint32_t cy);
 
@@ -64,7 +64,7 @@ private:
 	obs_display_t *display_ = nullptr;
 
 	EditTarget drag_;
-	int dragCorner_ = -1; // >=0 表示正在拖角落縮放
+	int dragCorner_ = -1; // >=0 表示正在拖控制點縮放
 	bool dragged_ = false;
 	float lastX_ = 0, lastY_ = 0;
 	// 拖曳時固定顯示範圍，避免一邊拖、畫面一邊縮放

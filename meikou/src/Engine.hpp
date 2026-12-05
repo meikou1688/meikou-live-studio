@@ -180,7 +180,11 @@ public:
 	bool TargetRect(const EditTarget &t, CanvasRect &r);
 	bool IsLocked(const EditTarget &t); // 填滿整個畫面的圖層不能直接拖動，避免誤觸
 	void MoveTarget(const EditTarget &t, float dx, float dy);
-	void ResizeTarget(const EditTarget &t, int corner, float mx, float my); // corner：0 左上、1 右上、2 右下、3 左下
+	// handle：0 左上、1 右上、2 右下、3 左下（角落），4 上、5 右、6 下、7 左（四邊中間）
+	// 角落預設等比例；freeform（按住 Shift）＝自由縮放。四邊中間的控制點只拉寬或只拉高。
+	void ResizeTarget(const EditTarget &t, int handle, float mx, float my, bool freeform = false);
+	bool IsStretched(const EditTarget &t);     // 已經不是原始比例（被拉寬或拉高）
+	void LayerKeepAspect(const EditTarget &t); // 恢復原始比例（留在目前的方框裡）
 	void ScaleTarget(const EditTarget &t, float factor);
 	void SetSelection(const EditTarget &t);
 	EditTarget Selection() const;

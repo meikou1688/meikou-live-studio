@@ -151,9 +151,11 @@ int Display::HitHandle(float x, float y) const
 	if (!sel.Valid() || !engine_.TargetRect(sel, r))
 		return -1;
 	const float tol = 9.0f * CanvasPerPixel();
-	const float cx[4] = {r.x0, r.x1, r.x1, r.x0};
-	const float cy[4] = {r.y0, r.y0, r.y1, r.y1};
-	for (int i = 0; i < 4; i++)
+	const float mx = (r.x0 + r.x1) * 0.5f, my = (r.y0 + r.y1) * 0.5f;
+	// 0–3 四個角、4 上、5 右、6 下、7 左（角落優先）
+	const float cx[8] = {r.x0, r.x1, r.x1, r.x0, mx, r.x1, mx, r.x0};
+	const float cy[8] = {r.y0, r.y0, r.y1, r.y1, r.y0, my, r.y1, my};
+	for (int i = 0; i < 8; i++)
 		if (std::fabs(x - cx[i]) <= tol && std::fabs(y - cy[i]) <= tol)
 			return i;
 	return -1;
@@ -225,6 +227,10 @@ void Display::mouseMoveEvent(QMouseEvent *event)
 				setCursor(Qt::SizeFDiagCursor);
 			else if (corner == 1 || corner == 3)
 				setCursor(Qt::SizeBDiagCursor);
+			else if (corner == 4 || corner == 6)
+				setCursor(Qt::SizeVerCursor);
+			else if (corner == 5 || corner == 7)
+				setCursor(Qt::SizeHorCursor);
 			else {
 				EditTarget t = engine_.HitPreview(x, y);
 				setCursor(t.Valid() && !engine_.IsLocked(t) ? Qt::SizeAllCursor : Qt::ArrowCursor);
@@ -232,8 +238,8 @@ void Display::mouseMoveEvent(QMouseEvent *event)
 		}
 		return;
 	}
-	if (dragCorner_ >= 0)
-		engine_.ResizeTarget(drag_, dragCorner_, x, y);
+	if (dragCorner_ >= 0) // 按住 Shift：角落也自由縮放（跟 OBS 一樣）
+		engine_.ResizeTarget(drag_, dragCorner_, x, y, event->modifiers().testFlag(Qt::ShiftModifier));
 	else
 		engine_.MoveTarget(drag_, x - lastX_, y - lastY_);
 	dragged_ = true;
@@ -287,7 +293,7 @@ void Display::ShowContextMenu(const QPoint &globalPos, const EditTarget &t)
 	const QString name = QString::fromUtf8(engine_.TargetName(t).c_str());
 	menu.addSection(name.isEmpty() ? QStringLiteral("圖層") : name);
 	QAction *fill = nullptr, *top = nullptr, *up = nullptr, *down = nullptr, *bottom = nullptr, *remove = nullptr,
-		*reset = nullptr;
+		*reset = nullptr, *aspect = nullptr;
 	if (t.layerId) {
 		fill = menu.addAction(QStringLiteral("填滿畫面"));
 		menu.addSeparator();
@@ -303,11 +309,17 @@ void Display::ShowContextMenu(const QPoint &globalPos, const EditTarget &t)
 	} else {
 		reset = menu.addAction(QStringLiteral("重設位置與大小"));
 	}
+	if (engine_.IsStretched(t)) {
+		menu.addSeparator();
+		aspect = menu.addAction(QStringLiteral("恢復原始比例"));
+	}
 	QAction *chosen = menu.exec(globalPos);
 	if (!chosen)
 		return;
 	if (chosen == fill || chosen == reset)
 		engine_.LayerFill(t);
+	else if (chosen == aspect)
+		engine_.LayerKeepAspect(t);
 	else if (chosen == top)
 		engine_.LayerOrder(t, OBS_ORDER_MOVE_TOP);
 	else if (chosen == up)

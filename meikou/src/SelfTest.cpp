@@ -533,6 +533,41 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	rep.Check(QStringLiteral("從場景移除圖層"), LayerCount(dup) == 1);
 	EditTarget dupBase = engine.HitPreview(100, 100);
 	engine.ScaleTarget(dupBase, 0.5f);
+	{
+		// 自由縮放（像 OBS 按住 Shift）與四邊中間的控制點
+		CanvasRect a;
+		engine.TargetRect(dupBase, a);
+		engine.ResizeTarget(dupBase, 2, a.x1 + 300, a.y1 - 50, true); // Shift＋拖右下角
+		CanvasRect b;
+		engine.TargetRect(dupBase, b);
+		rep.Check(QStringLiteral("按住 Shift 拖角落：自由縮放（寬高各自跟著滑鼠）"),
+			  std::fabs(b.x1 - (a.x1 + 300)) < 2 && std::fabs(b.y1 - (a.y1 - 50)) < 2 && std::fabs(b.x0 - a.x0) < 2 &&
+				  std::fabs(b.y0 - a.y0) < 2 && engine.IsStretched(dupBase),
+			  RectText(b));
+		engine.ResizeTarget(dupBase, 7, b.x0 - 120, b.y0 + 999); // 拖左邊中間
+		CanvasRect c;
+		engine.TargetRect(dupBase, c);
+		rep.Check(QStringLiteral("拖左邊中間：只改寬度，右邊與高度不變"),
+			  std::fabs(c.x0 - (b.x0 - 120)) < 2 && std::fabs(c.x1 - b.x1) < 2 && std::fabs(c.y0 - b.y0) < 2 &&
+				  std::fabs(c.y1 - b.y1) < 2,
+			  RectText(c));
+		engine.ResizeTarget(dupBase, 6, c.x0 + 999, c.y1 + 80); // 拖下邊中間
+		CanvasRect d;
+		engine.TargetRect(dupBase, d);
+		rep.Check(QStringLiteral("拖下邊中間：只改高度"),
+			  std::fabs(d.y1 - (c.y1 + 80)) < 2 && std::fabs(d.y0 - c.y0) < 2 && std::fabs(d.x0 - c.x0) < 2 &&
+				  std::fabs(d.x1 - c.x1) < 2,
+			  RectText(d));
+		const bool savedStretch = QString::fromStdString(engine.SaveProjectJson()).contains(QStringLiteral("\"stretch\""));
+		rep.Check(QStringLiteral("自由縮放後的形狀會存進專案"), savedStretch);
+		engine.LayerKeepAspect(dupBase);
+		CanvasRect e;
+		engine.TargetRect(dupBase, e);
+		const float ar = (e.x1 - e.x0) / std::max(1.0f, e.y1 - e.y0);
+		rep.Check(QStringLiteral("右鍵「恢復原始比例」：回到原始比例、留在原本的方框裡"),
+			  !engine.IsStretched(dupBase) && e.x0 >= d.x0 - 2 && e.x1 <= d.x1 + 2 && e.y0 >= d.y0 - 2 && e.y1 <= d.y1 + 2,
+			  QStringLiteral("%1（顯示比例 %2）").arg(RectText(e)).arg(ar, 0, 'f', 3));
+	}
 	engine.LayerFill(dupBase);
 	CanvasRect rf;
 	engine.TargetRect(dupBase, rf);
@@ -726,6 +761,17 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	engine.TargetRect(lowerT, lr2);
 	rep.Check(QStringLiteral("姓名條可以拖角落放大（不會變成整個畫面）"), (lr2.x1 - lr2.x0) > (lr.x1 - lr.x0) && (lr2.x1 - lr2.x0) < 1600,
 		  RectText(lr2));
+	{
+		CanvasRect lr4;
+		engine.ResizeTarget(lowerT, 5, lr2.x1 + 150, lr2.y1, false); // 拖右邊中間：只拉寬
+		engine.TargetRect(lowerT, lr4);
+		rep.Check(QStringLiteral("疊加圖卡拖右邊中間：只拉寬，高度不變"),
+			  std::fabs(lr4.x1 - (lr2.x1 + 150)) < 2 && std::fabs((lr4.y1 - lr4.y0) - (lr2.y1 - lr2.y0)) < 2 &&
+				  engine.IsStretched(lowerT),
+			  RectText(lr4));
+		engine.LayerKeepAspect(lowerT);
+		rep.Check(QStringLiteral("疊加圖卡恢復原始比例"), !engine.IsStretched(lowerT));
+	}
 	engine.LayerResetIn(dup, lowerId);
 	CanvasRect lr3;
 	engine.TargetRect(lowerT, lr3);
