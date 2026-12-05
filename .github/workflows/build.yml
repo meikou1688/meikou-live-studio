@@ -242,7 +242,7 @@ jobs:
           Start-Sleep 240
           '@
             $holdLog = Join-Path $env:RUNNER_TEMP 'hold-dll.txt'
-            $holder = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$hold,'-Dll',$vdll -PassThru -NoNewWindow -RedirectStandardOutput $holdLog
+            $holder = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$hold`"",'-Dll',"`"$vdll`"" -PassThru -NoNewWindow -RedirectStandardOutput $holdLog
             $locked = $false
             for ($i = 0; $i -lt 30 -and -not $locked; $i++) {
               Start-Sleep 1
