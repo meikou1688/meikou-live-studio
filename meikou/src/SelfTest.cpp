@@ -633,6 +633,90 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	rep.Check(QStringLiteral("所有轉場效果都能切換"), transitionsOk,
 		  QStringLiteral("%1 種").arg(engine.TransitionTypes().size()));
 
+	{
+		// 淡入淡出途中，只在一邊場景出現的圖卡要「半透明的原色」，不能變成灰色影子（使用者回報）
+		Input *sceneP = engine.CreateScene("轉場測試 A");
+		engine.SetPreview(sceneP);
+		engine.ComposeOnPreview(red);
+		Input *sceneQ = engine.CreateScene("轉場測試 B");
+		engine.SetPreview(sceneQ);
+		engine.ComposeOnPreview(red);
+		GraphicSpec card;
+		card.kind = "lower";
+		card.text1 = "轉場";
+		card.text2 = "測試";
+		ApplyGraphicDefaults(card);
+		card.color = 0xFF00FF00;
+		card.color2 = 0xFF00FF00;
+		card.textColor = 0xFF00FF00;
+		Overlay *ovCard = engine.AddOverlay(card, "轉場測試圖卡");
+		obs_sceneitem_t *cardItem = ovCard ? engine.AddOverlayToScene(sceneQ, ovCard) : nullptr;
+		CanvasRect cr;
+		const bool cardOk = cardItem && engine.TargetRect({std::string(), obs_sceneitem_get_id(cardItem)}, cr);
+		const int w = (int)(cr.x1 - cr.x0), h = (int)(cr.y1 - cr.y0);
+		const int sx0 = (int)cr.x0 + w / 3, sx1 = (int)cr.x1 - w / 3, sy0 = (int)cr.y0 + h / 3, sy1 = (int)cr.y1 - h / 3;
+		// 播出 A（紅），預覽 B（紅＋綠色圖卡）
+		engine.SetPreview(sceneP);
+		engine.Cut();
+		engine.SetPreview(sceneQ);
+		waitColor(100, 100, 600, 400, 255, 0, 0, 60);
+		const QColor full = [&] {
+			// 先確認圖卡本身是綠色：CUT 到 B 取樣，再切回 A
+			engine.Cut();
+			const QColor c = waitColor(sx0, sy0, sx1, sy1, 0, 255, 0, 90);
+			engine.Cut();
+			waitColor(sx0, sy0, sx1, sy1, 255, 0, 0, 60);
+			return c;
+		}();
+		auto notGray = [](const QColor &c) {
+			// 紅與綠混合：藍色應該很低，紅或綠至少一個明顯比藍高；灰色是三個值差不多
+			return c.blue() < 70 && std::max(c.red(), c.green()) > c.blue() + 60;
+		};
+		engine.SetTransitionDuration(3000);
+		engine.Auto(); // 淡入：圖卡出現
+		pump(1500);
+		const QColor midIn = grab.Average(sx0, sy0, sx1, sy1);
+		pump(2200);
+		engine.Auto(); // 淡出：圖卡消失
+		pump(1500);
+		const QColor midOut = grab.Average(sx0, sy0, sx1, sy1);
+		pump(2200);
+		// 對照組：一般的純色訊號源圖層（藍色子母畫面）
+		Input *sceneR = engine.CreateScene("轉場測試 C");
+		engine.SetPreview(sceneR);
+		engine.ComposeOnPreview(red);
+		engine.ComposeOnPreview(blue);
+		CanvasRect br;
+		{
+			EditTarget bt = engine.HitPreview(1500, 860);
+			engine.TargetRect(bt, br);
+		}
+		const int bx0 = (int)br.x0 + 40, bx1 = (int)br.x1 - 40, by0 = (int)br.y0 + 40, by1 = (int)br.y1 - 40;
+		engine.Auto(); // 播出 C（紅＋藍）淡入
+		pump(1500);
+		const QColor pipMid = grab.Average(bx0, by0, bx1, by1);
+		pump(2200);
+		engine.SetTransitionDuration(400);
+		blog(LOG_INFO, "[selftest] fade colors: card %s in %s out %s; color layer %s", Rgb(full).toUtf8().constData(),
+		     Rgb(midIn).toUtf8().constData(), Rgb(midOut).toUtf8().constData(), Rgb(pipMid).toUtf8().constData());
+		rep.Check(QStringLiteral("淡入淡出途中，一般圖層是半透明的原色（紅藍混合）"),
+			  pipMid.green() < 70 && pipMid.red() > pipMid.green() + 40 && pipMid.blue() > pipMid.green() + 40,
+			  Rgb(pipMid));
+		rep.Check(QStringLiteral("淡入淡出途中，圖卡是半透明的原色（不是灰色影子）"),
+			  cardOk && notGray(midIn) && notGray(midOut),
+			  QStringLiteral("圖卡 %1；淡入中 %2；淡出中 %3").arg(Rgb(full), Rgb(midIn), Rgb(midOut)));
+		// 還原：播出 scene、預覽 text
+		engine.SetPreview(scene);
+		engine.Cut();
+		engine.SetPreview(text);
+		if (ovCard)
+			engine.RemoveOverlay(ovCard->uid);
+		engine.RemoveInput(sceneR->uid);
+		engine.RemoveInput(sceneQ->uid);
+		engine.RemoveInput(sceneP->uid);
+		pump(300);
+	}
+
 	// ------------------------------------------------ 圖卡
 	rep.Section(QStringLiteral("疊加圖卡"));
 	int styleCount = 0, badStyles = 0;
