@@ -1004,6 +1004,13 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		if (ok) {
 			const bool connected = waitFor([&] { return eventSeen(0, "started"); }, 15000);
 			rep.Check(QStringLiteral("連上 RTMP 伺服器"), connected);
+			// 等畫面開始送出再量碼率。GitHub 的 Mac 測試機沒有顯示卡（畫面延遲常超過 60%），
+			// 新的編碼器暖機加上等第一個關鍵幀，偶爾 6 秒內只送出幾幀；最多等 30 秒，標準不變（>30 幀或 >100 kbps）。
+			waitFor([&] {
+				engine.QueryStats();
+				const auto &ts = engine.Targets();
+				return ts.size() >= 2 && ts[0].frames > 30 && ts[1].frames > 30;
+			}, 30000);
 			pump(4000);
 			engine.QueryStats(); // 碼率是兩次查詢之間的差，先量一次當基準
 			pump(2500);
@@ -1183,20 +1190,40 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				const bool on = engine.StartVirtualCam(ve);
 				rep.Check(QStringLiteral("開啟虛擬攝影機"), on && engine.VirtualCamActive(), QString::fromStdString(ve));
 
+				// 會議軟體列攝影機的方式（DirectShow 的視訊輸入裝置清單）
+				std::string sysNames;
+				const bool listed = waitFor([&] { return vcam::ListedAsCamera(sysNames); }, 10000);
+				blog(LOG_INFO, "[vcam] Windows camera list: %s", sysNames.empty() ? "(empty)" : sysNames.c_str());
+				rep.Check(QStringLiteral("Windows 攝影機清單裡有「Meikou Virtual Camera」（會議軟體看得到）"), listed,
+					  sysNames.empty() ? QStringLiteral("清單是空的") : QString::fromStdString(sysNames));
+
 				// 用 DirectShow 攝影機來源當作「會議軟體」：找得到 Meikou Virtual Camera，而且收到播出畫面
 				std::string devId;
-				if (obs_properties_t *props = obs_get_source_properties(platform::kCamera)) {
-					if (obs_property_t *list = obs_properties_get(props, "video_device_id")) {
-						for (size_t i = 0; i < obs_property_list_item_count(list); i++) {
-							const char *name = obs_property_list_item_name(list, i);
-							if (name && std::string(name).rfind(vcam::kDeviceName, 0) == 0)
-								devId = obs_property_list_item_string(list, i);
+				std::string dshowNames;
+				waitFor([&] {
+					dshowNames.clear();
+					if (obs_properties_t *props = obs_get_source_properties(platform::kCamera)) {
+						if (obs_property_t *list = obs_properties_get(props, "video_device_id")) {
+							for (size_t i = 0; i < obs_property_list_item_count(list); i++) {
+								const char *name = obs_property_list_item_name(list, i);
+								if (!name)
+									continue;
+								if (!dshowNames.empty())
+									dshowNames += "、";
+								dshowNames += name;
+								if (std::string(name).rfind(vcam::kDeviceName, 0) == 0)
+									devId = obs_property_list_item_string(list, i);
+							}
 						}
+						obs_properties_destroy(props);
 					}
-					obs_properties_destroy(props);
-				}
-				rep.Check(QStringLiteral("攝影機清單裡有「Meikou Virtual Camera」（會議軟體看得到）"), !devId.empty(),
-					  QString::fromStdString(devId));
+					return !devId.empty();
+				}, 10000);
+				blog(LOG_INFO, "[vcam] camera source list: %s", dshowNames.empty() ? "(empty)" : dshowNames.c_str());
+				rep.Check(QStringLiteral("攝影機來源清單裡有「Meikou Virtual Camera」"), !devId.empty(),
+					  devId.empty() ? QStringLiteral("看到：%1").arg(dshowNames.empty() ? QStringLiteral("（空的）")
+												 : QString::fromStdString(dshowNames))
+							: QString::fromStdString(devId));
 				if (!devId.empty() && on) {
 					obs_data_t *cs = obs_data_create();
 					obs_data_set_string(cs, "video_device_id", devId.c_str());

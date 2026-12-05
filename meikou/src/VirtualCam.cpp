@@ -7,6 +7,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <objbase.h>
+#include <oleauto.h>
+#include <dshow.h>
 #include <shellapi.h>
 #include <filesystem>
 #include <cstdio>
@@ -246,6 +249,45 @@ bool Install(bool install, std::string &error, int timeoutMs)
 	return ok;
 }
 
+bool ListedAsCamera(std::string &names)
+{
+	names.clear();
+	// 這條執行緒可能還沒初始化 COM；用完就還原，不影響呼叫端
+	const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	bool found = false;
+	ICreateDevEnum *devEnum = nullptr;
+	if (SUCCEEDED(CoCreateInstance(CLSID_SystemDeviceEnum, nullptr, CLSCTX_INPROC_SERVER, IID_ICreateDevEnum,
+				       (void **)&devEnum)) && devEnum) {
+		IEnumMoniker *monikers = nullptr;
+		if (devEnum->CreateClassEnumerator(CLSID_VideoInputDeviceCategory, &monikers, 0) == S_OK && monikers) {
+			IMoniker *m = nullptr;
+			while (monikers->Next(1, &m, nullptr) == S_OK) {
+				IPropertyBag *bag = nullptr;
+				if (SUCCEEDED(m->BindToStorage(nullptr, nullptr, IID_IPropertyBag, (void **)&bag)) && bag) {
+					VARIANT v;
+					VariantInit(&v);
+					if (SUCCEEDED(bag->Read(L"FriendlyName", &v, nullptr)) && v.vt == VT_BSTR && v.bstrVal) {
+						const std::string n = Narrow(v.bstrVal);
+						if (!names.empty())
+							names += "、";
+						names += n;
+						if (n == kDeviceName)
+							found = true;
+					}
+					VariantClear(&v);
+					bag->Release();
+				}
+				m->Release();
+			}
+			monikers->Release();
+		}
+		devEnum->Release();
+	}
+	if (SUCCEEDED(init))
+		CoUninitialize();
+	return found;
+}
+
 #else
 
 std::string ModulePath()
@@ -261,6 +303,12 @@ bool Installed()
 bool Install(bool, std::string &error, int)
 {
 	error = "這個平台沒有內建虛擬攝影機，請用會議模式的 NDI 做法";
+	return false;
+}
+
+bool ListedAsCamera(std::string &names)
+{
+	names.clear();
 	return false;
 }
 

@@ -25,5 +25,8 @@ std::string ModulePath();  // obs-virtualcam-module64.dll 的位置；找不到�
 bool Installed();          // 已經註冊到 Windows，而且指向現在這份程式的檔案
 // 註冊或移除（會跳出 Windows 的系統管理員允許視窗；使用者按「否」就回傳 false）
 bool Install(bool install, std::string &error, int timeoutMs = 120000);
+// 像會議軟體一樣列出 Windows 的攝影機（DirectShow）：清單裡有 Meikou Virtual Camera 就回傳 true。
+// names 會填入看到的所有攝影機名稱（用「、」分隔），方便在畫面或紀錄裡說明。
+bool ListedAsCamera(std::string &names);
 
 } // namespace meikou::vcam

@@ -219,6 +219,8 @@ jobs:
             Copy-Item $log.FullName "$st\selftest-log.txt" -Force
             Write-Host "---- last 120 log lines ($($log.Name)) ----"
             Get-Content $log.FullName -Encoding UTF8 -Tail 120
+            Write-Host "---- virtual camera / DirectShow lines ----"
+            Select-String -Path $log.FullName -Pattern '\[vcam\]|DShow|dshow|\[crash\]' -Encoding UTF8 | Select-Object -First 80 | ForEach-Object { $_.Line }
           }
           if (Test-Path "$st\rtmp_sink.json") { Get-Content "$st\rtmp_sink.json" -Encoding UTF8 }
           # 解除安裝：程式資料夾、捷徑、登錄都要清乾淨

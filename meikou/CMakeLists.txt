@@ -97,7 +97,7 @@ if(OS_WINDOWS)
   if(NOT TARGET OBS::shared-memory-queue)
     add_subdirectory("${CMAKE_SOURCE_DIR}/shared/obs-shared-memory-queue" obs-shared-memory-queue)
   endif()
-  target_link_libraries(obs-studio PRIVATE OBS::shared-memory-queue dbghelp)
+  target_link_libraries(obs-studio PRIVATE OBS::shared-memory-queue dbghelp strmiids)
   # OBS 的 shared-memory-queue.c 沒有 #include <stdlib.h>，靠 windows.h 間接帶進 malloc。
   # 我們用 WIN32_LEAN_AND_MEAN，windows.h 不會帶進來，C 會把 malloc 當成回傳 int，
   # 64 位元指標被截斷，一開虛擬攝影機就當機。這裡強制先載入標頭，並把「未宣告的函式」當成錯誤。
