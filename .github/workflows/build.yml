@@ -236,25 +236,31 @@ jobs:
           Write-Host "holder loaded: $h"
           Start-Sleep 240
           '@
-            $holder = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$hold,'-Dll',$vdll -PassThru
-            Start-Sleep 5
+            $holdLog = Join-Path $env:RUNNER_TEMP 'hold-dll.txt'
+            $holder = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$hold,'-Dll',$vdll -PassThru -NoNewWindow -RedirectStandardOutput $holdLog
             $locked = $false
-            try { $fs = [IO.File]::Open($vdll, 'Open', 'ReadWrite', 'None'); $fs.Close() } catch { $locked = $true }
+            for ($i = 0; $i -lt 30 -and -not $locked; $i++) {
+              Start-Sleep 1
+              $locked = [bool]((Get-Process -Id $holder.Id -ErrorAction SilentlyContinue).Modules | Where-Object { $_.FileName -ieq $vdll })
+            }
+            Get-Content $holdLog -ErrorAction SilentlyContinue
             $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
             $u = Start-Process $setup.FullName -ArgumentList '/S' -PassThru
             $done = $u.WaitForExit(180000)
             if (-not $done) { $u.Kill() }
             $want = (Get-FileHash (Get-ChildItem $stage -Recurse -Filter 'obs-virtualcam-module64.dll' | Select-Object -First 1).FullName).Hash
             $got = if (Test-Path $vdll) { (Get-FileHash $vdll).Hash } else { '' }
+            $movedAside = Test-Path "$vdll.old*"
             Stop-Process $holder -ErrorAction SilentlyContinue
             Start-Sleep 2
             $j = Get-Content "$st\install.json" -Raw | ConvertFrom-Json
             $j | Add-Member -NotePropertyName upgrade_test_dll_was_in_use -NotePropertyValue $locked
             $j | Add-Member -NotePropertyName upgrade_while_in_use_finished -NotePropertyValue ($done -and $u.ExitCode -eq 0)
             $j | Add-Member -NotePropertyName upgrade_wrote_new_virtualcam -NotePropertyValue ($got -eq $want)
+            $j | Add-Member -NotePropertyName upgrade_moved_in_use_file_aside -NotePropertyValue $movedAside
             $j | Add-Member -NotePropertyName upgrade_program_present -NotePropertyValue (Test-Path (Join-Path $dir 'bin\64bit\meikou-live-studio.exe'))
             $j | ConvertTo-Json | Set-Content -Encoding utf8 "$st\install.json"
-            Write-Host "upgrade while in use: locked=$locked exit=$($u.ExitCode) hash_ok=$($got -eq $want)"
+            Write-Host "upgrade while in use: loaded=$locked moved_aside=$movedAside exit=$($u.ExitCode) hash_ok=$($got -eq $want)"
           }
           # 解除安裝：程式資料夾、捷徑、登錄都要清乾淨
           if (Test-Path "$dir\Uninstall.exe") {
