@@ -1033,10 +1033,12 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				  QString::fromStdString(ferr));
 			pump(5000);
 			engine.SaveReplay();
+			// libobs 要等「按下存檔之後」編碼出來的下一個封包才開始寫檔。GitHub 的 Mac 測試機沒有顯示卡
+			// （畫面延遲常超過 60%），編碼器偶爾落後二十幾秒才送到；最多等 60 秒，檔案大小標準不變。
 			const bool saved = waitFor([&] {
 				std::lock_guard<std::mutex> lock(rpMutex);
 				return !savedPath.empty();
-			}, 20000);
+			}, 60000);
 			std::string path;
 			{
 				std::lock_guard<std::mutex> lock(rpMutex);
