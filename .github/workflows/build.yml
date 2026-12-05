@@ -231,9 +231,14 @@ jobs:
             $hold = Join-Path $env:RUNNER_TEMP 'hold-dll.ps1'
             Set-Content -Path $hold -Encoding utf8 -Value @'
           param([string]$Dll)
-          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern System.IntPtr LoadLibraryW(string p);'
-          $h = [W.K]::LoadLibraryW($Dll)
-          Write-Host "holder loaded: $h"
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern System.IntPtr LoadLibraryExW(string p, System.IntPtr f, uint flags);'
+          # 一般載入（會議軟體就是這樣載入）；失敗就印出原因，再用「影像資源」方式載入，一樣會讓檔案處於使用中
+          $h = [W.K]::LoadLibraryExW($Dll, [IntPtr]::Zero, 0)
+          Write-Host "holder LoadLibrary: $h error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+          if ($h -eq [IntPtr]::Zero) {
+            $h = [W.K]::LoadLibraryExW($Dll, [IntPtr]::Zero, 0x20)
+            Write-Host "holder as image resource: $h error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"
+          }
           Start-Sleep 240
           '@
             $holdLog = Join-Path $env:RUNNER_TEMP 'hold-dll.txt'
@@ -241,7 +246,8 @@ jobs:
             $locked = $false
             for ($i = 0; $i -lt 30 -and -not $locked; $i++) {
               Start-Sleep 1
-              $locked = [bool]((Get-Process -Id $holder.Id -ErrorAction SilentlyContinue).Modules | Where-Object { $_.FileName -ieq $vdll })
+              # 載入中的 DLL 不能用寫入方式開啟
+              try { $fs = [IO.File]::Open($vdll, 'Open', 'Write', 'ReadWrite'); $fs.Close() } catch { $locked = $true }
             }
             Get-Content $holdLog -ErrorAction SilentlyContinue
             $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
