@@ -57,6 +57,12 @@ struct CanvasRect {
 	float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
+// 吸附：方框的起點、終點或中線，離某一條線在 tol 以內就吸過去。
+// 回傳要移動的距離（沒吸到回傳 0）；guide 填入吸到的那條線，沒吸到時 hit 為 false。
+float SnapOffset(float a0, float a1, const std::vector<float> &lines, float tol, float &guide, bool &hit);
+// 單一個點（拖曳縮放的邊）吸到最近的線
+float SnapPoint(float v, const std::vector<float> &lines, float tol, float &guide, bool &hit);
+
 enum class OverlayState { Off, Preview, Program };
 
 // 疊加素材（台標、人名條、跑馬燈、時鐘、圖片、文字）。
@@ -178,6 +184,8 @@ public:
 	EditTarget HitPreview(float x, float y);
 	std::vector<EditTarget> HitPreviewAll(float x, float y);
 	bool TargetRect(const EditTarget &t, CanvasRect &r);
+	// 吸附用的線（畫布座標）：畫面四邊與中線、預覽裡其他看得到的圖層的邊與中線
+	void SnapLines(const EditTarget &exclude, std::vector<float> &xs, std::vector<float> &ys);
 	bool IsLocked(const EditTarget &t); // 填滿整個畫面的圖層不能直接拖動，避免誤觸
 	void MoveTarget(const EditTarget &t, float dx, float dy);
 	// handle：0 左上、1 右上、2 右下、3 左下（角落），4 上、5 右、6 下、7 左（四邊中間）

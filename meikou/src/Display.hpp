@@ -9,6 +9,7 @@
 
 #include <functional>
 #include <mutex>
+#include <vector>
 
 namespace meikou {
 
@@ -74,6 +75,11 @@ private:
 	// 在同一點再點一次（沒有拖曳）＝選下一層
 	bool cycleOnRelease_ = false;
 	float pressX_ = 0, pressY_ = 0;
+	// 吸附：拖曳開始時記下圖層位置與可以吸的線；吸到的線畫成參考線
+	CanvasRect dragStart_;
+	std::vector<float> snapXs_, snapYs_;
+	std::vector<float> guideX_, guideY_; // 由 viewMutex_ 保護（繪圖執行緒會讀）
+	void SetGuides(std::vector<float> xs, std::vector<float> ys);
 };
 
 } // namespace meikou

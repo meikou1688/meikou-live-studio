@@ -521,6 +521,32 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	CanvasRect r3;
 	engine.TargetRect(pip, r3);
 	rep.Check(QStringLiteral("滾輪縮放"), std::fabs((r3.x1 - r3.x0) - (r2.x1 - r2.x0) * 0.5) < 3, RectText(r3));
+	{
+		// 吸附：畫面邊緣、中線、其他圖層的邊
+		std::vector<float> xs, ys;
+		engine.SnapLines(baseLayer, xs, ys);
+		auto has = [](const std::vector<float> &v, float want) {
+			return std::any_of(v.begin(), v.end(), [want](float f) { return std::fabs(f - want) < 0.5f; });
+		};
+		rep.Check(QStringLiteral("吸附的線：畫面四邊與中線"),
+			  has(xs, 0) && has(xs, 960) && has(xs, 1920) && has(ys, 0) && has(ys, 540) && has(ys, 1080));
+		rep.Check(QStringLiteral("吸附的線：其他圖層的邊與中線"),
+			  has(xs, r3.x0) && has(xs, r3.x1) && has(ys, r3.y0) && has(ys, (r3.y0 + r3.y1) / 2),
+			  RectText(r3));
+		const std::vector<float> lines = {0.0f, 960.0f, 1920.0f};
+		float g = -1;
+		bool hit = false;
+		const float o1 = SnapOffset(3, 403, lines, 10, g, hit);
+		const bool edgeOk = hit && std::fabs(o1 + 3) < 0.01f && g == 0.0f;
+		const float o2 = SnapOffset(700, 1215, lines, 10, g, hit); // 中心 957.5
+		const bool centerOk = hit && std::fabs(o2 - 2.5f) < 0.01f && g == 960.0f;
+		SnapOffset(300, 500, lines, 10, g, hit);
+		const bool farOk = !hit;
+		const float o3 = SnapPoint(1913, lines, 10, g, hit);
+		const bool pointOk = hit && std::fabs(o3 - 7) < 0.01f && g == 1920.0f;
+		rep.Check(QStringLiteral("拖到靠近邊緣／中線會吸過去，太遠不吸"), edgeOk && centerOk && farOk && pointOk,
+			  QStringLiteral("邊 %1、中線 %2、遠 %3、縮放邊 %4").arg(edgeOk).arg(centerOk).arg(farOk).arg(pointOk));
+	}
 	engine.LayerOrder(pip, OBS_ORDER_MOVE_BOTTOM);
 	rep.Check(QStringLiteral("圖層移到最下層"), engine.HitPreview((r3.x0 + r3.x1) / 2, (r3.y0 + r3.y1) / 2).layerId != pip.layerId);
 	engine.LayerOrder(pip, OBS_ORDER_MOVE_TOP);

@@ -197,6 +197,8 @@ void Display::mousePressEvent(QMouseEvent *event)
 	dragCorner_ = HitHandle(x, y);
 	if (dragCorner_ >= 0) {
 		drag_ = engine_.Selection();
+		engine_.TargetRect(drag_, dragStart_);
+		engine_.SnapLines(drag_, snapXs_, snapYs_);
 		return;
 	}
 	// 點在目前選取的圖層上：先保留（可以直接拖曳）；放開時沒拖動，就改選它下面的那一層
@@ -212,6 +214,10 @@ void Display::mousePressEvent(QMouseEvent *event)
 	engine_.SetSelection(t);
 	// 填滿整個畫面的圖層只選取、不拖動，避免不小心把主畫面拖歪；要縮小請拖角落
 	drag_ = (t.Valid() && !engine_.IsLocked(t)) ? t : EditTarget();
+	if (drag_.Valid()) {
+		engine_.TargetRect(drag_, dragStart_);
+		engine_.SnapLines(drag_, snapXs_, snapYs_);
+	}
 	if (onSelectionChanged)
 		onSelectionChanged();
 }
@@ -238,10 +244,53 @@ void Display::mouseMoveEvent(QMouseEvent *event)
 		}
 		return;
 	}
-	if (dragCorner_ >= 0) // 按住 Shift：角落也自由縮放（跟 OBS 一樣）
+	// 靠近畫面邊緣、中線或其他圖層的邊時自動吸過去；按住 Ctrl（Mac 是 Command）暫時不吸附
+	const bool snap = !event->modifiers().testFlag(Qt::ControlModifier);
+	const float tol = 10.0f * CanvasPerPixel(); // 約 10 個螢幕像素
+	std::vector<float> gx, gy;
+	if (dragCorner_ >= 0) {
+		const int h = dragCorner_;
+		if (snap) {
+			float g;
+			bool hit;
+			if (h != 4 && h != 6) { // 會動到左右邊
+				x += SnapPoint(x, snapXs_, tol, g, hit);
+				if (hit)
+					gx.push_back(g);
+			}
+			if (h != 5 && h != 7) { // 會動到上下邊
+				y += SnapPoint(y, snapYs_, tol, g, hit);
+				if (hit)
+					gy.push_back(g);
+			}
+		}
+		// 按住 Shift：角落也自由縮放（跟 OBS 一樣）
 		engine_.ResizeTarget(drag_, dragCorner_, x, y, event->modifiers().testFlag(Qt::ShiftModifier));
-	else
-		engine_.MoveTarget(drag_, x - lastX_, y - lastY_);
+	} else {
+		// 用「起點＋滑鼠總位移」算位置，吸附後放開一點點不會黏住或越拖越偏
+		CanvasRect want = dragStart_;
+		const float dx = x - pressX_, dy = y - pressY_;
+		want.x0 += dx;
+		want.x1 += dx;
+		want.y0 += dy;
+		want.y1 += dy;
+		if (snap) {
+			float g;
+			bool hit;
+			const float ox = SnapOffset(want.x0, want.x1, snapXs_, tol, g, hit);
+			if (hit)
+				gx.push_back(g);
+			const float oy = SnapOffset(want.y0, want.y1, snapYs_, tol, g, hit);
+			if (hit)
+				gy.push_back(g);
+			want.x0 += ox;
+			want.y0 += oy;
+		}
+		CanvasRect cur;
+		if (engine_.TargetRect(drag_, cur))
+			engine_.MoveTarget(drag_, want.x0 - cur.x0, want.y0 - cur.y0);
+	}
+	SetGuides(std::move(gx), std::move(gy));
 	dragged_ = true;
 	lastX_ = x;
 	lastY_ = y;
@@ -269,6 +318,15 @@ void Display::mouseReleaseEvent(QMouseEvent *)
 	dragged_ = false;
 	std::lock_guard<std::mutex> lock(viewMutex_);
 	viewFrozen_ = false;
+	guideX_.clear();
+	guideY_.clear();
+}
+
+void Display::SetGuides(std::vector<float> xs, std::vector<float> ys)
+{
+	std::lock_guard<std::mutex> lock(viewMutex_);
+	guideX_ = std::move(xs);
+	guideY_ = std::move(ys);
 }
 
 void Display::wheelEvent(QWheelEvent *event)
@@ -356,6 +414,39 @@ void Display::Draw(void *param, uint32_t cx, uint32_t cy)
 		obs_render_main_texture();
 	else
 		self->engine_.RenderPreview(10.0f / scale); // 控制點約 10 個實際像素
+
+	// 吸附參考線（拖曳時吸到的線，粉紅色，只畫在監看視窗）
+	if (self->mode_ == Mode::Preview) {
+		std::vector<float> gx, gy;
+		{
+			std::lock_guard<std::mutex> lock(self->viewMutex_);
+			gx = self->guideX_;
+			gy = self->guideY_;
+		}
+		if (!gx.empty() || !gy.empty()) {
+			const float lw = 1.5f / scale;
+			const float vx0 = left, vx1 = left + (float)cx / scale, vy0 = top, vy1 = top + (float)cy / scale;
+			gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+			gs_eparam_t *color = gs_effect_get_param_by_name(solid, "color");
+			struct vec4 c;
+			vec4_set(&c, 1.0f, 0.31f, 0.85f, 1.0f); // #FF4FD8
+			gs_effect_set_vec4(color, &c);
+			auto quad = [](float x0, float y0, float x1, float y1) {
+				gs_render_start(true);
+				gs_vertex2f(x0, y0);
+				gs_vertex2f(x1, y0);
+				gs_vertex2f(x0, y1);
+				gs_vertex2f(x1, y1);
+				gs_render_stop(GS_TRISTRIP);
+			};
+			while (gs_effect_loop(solid, "Solid")) {
+				for (float g : gx)
+					quad(g - lw * 0.5f, vy0, g + lw * 0.5f, vy1);
+				for (float g : gy)
+					quad(vx0, g - lw * 0.5f, vx1, g + lw * 0.5f);
+			}
+		}
+	}
 
 	// 蒂芬尼藍邊框：標出 1920×1080 畫面邊界，只畫在監看視窗上，不會進到輸出（全螢幕輸出不畫）
 	if (self->mode_ != Mode::Projector) {

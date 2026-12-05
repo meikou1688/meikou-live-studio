@@ -1190,6 +1190,70 @@ EditTarget Engine::HitPreview(float x, float y)
 	return {};
 }
 
+float SnapPoint(float v, const std::vector<float> &lines, float tol, float &guide, bool &hit)
+{
+	hit = false;
+	float best = 0.0f, bestDist = tol;
+	for (float l : lines) {
+		const float d = std::fabs(l - v);
+		if (d <= bestDist) {
+			bestDist = d;
+			best = l - v;
+			guide = l;
+			hit = true;
+		}
+	}
+	return hit ? best : 0.0f;
+}
+
+float SnapOffset(float a0, float a1, const std::vector<float> &lines, float tol, float &guide, bool &hit)
+{
+	hit = false;
+	float best = 0.0f, bestDist = tol;
+	const float edges[3] = {a0, a1, (a0 + a1) * 0.5f};
+	for (float e : edges) {
+		for (float l : lines) {
+			const float d = std::fabs(l - e);
+			if (d <= bestDist) {
+				bestDist = d;
+				best = l - e;
+				guide = l;
+				hit = true;
+			}
+		}
+	}
+	return hit ? best : 0.0f;
+}
+
+void Engine::SnapLines(const EditTarget &exclude, std::vector<float> &xs, std::vector<float> &ys)
+{
+	xs.clear();
+	ys.clear();
+	struct obs_video_info ovi;
+	float W = 1920.0f, H = 1080.0f;
+	if (obs_get_video_info(&ovi) && ovi.base_width && ovi.base_height) {
+		W = (float)ovi.base_width;
+		H = (float)ovi.base_height;
+	}
+	xs = {0.0f, W * 0.5f, W};
+	ys = {0.0f, H * 0.5f, H};
+	auto add = [&](const CanvasRect &r) {
+		xs.push_back(r.x0);
+		xs.push_back(r.x1);
+		xs.push_back((r.x0 + r.x1) * 0.5f);
+		ys.push_back(r.y0);
+		ys.push_back(r.y1);
+		ys.push_back((r.y0 + r.y1) * 0.5f);
+	};
+	for (auto &ov : overlays_)
+		if (ov->state == OverlayState::Preview && ov->uid != exclude.overlayUid)
+			add(ItemRect(ov->pvwItem));
+	if (pvw_ && pvw_->wrap)
+		for (obs_sceneitem_t *item : SceneItems(pvw_->wrap))
+			if (obs_sceneitem_visible(item) && obs_sceneitem_get_id(item) != exclude.layerId)
+				add(ItemRect(item));
+}
+
 bool Engine::TargetRect(const EditTarget &t, CanvasRect &r)
 {
 	auto items = TargetItems(t);
