@@ -135,7 +135,8 @@ jobs:
           choco install nsis -y --no-progress
           $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
           $outfile = (Join-Path (Resolve-Path out) "MeikouLiveStudio-$env:MEIKOU_VERSION-Windows-x64-Setup.exe")
-          & $makensis /V2 "/DVERSION=$env:MEIKOU_VERSION" "/DVIVERSION=$env:MEIKOU_VIVERSION" "/DSRCDIR=$stage" "/DOUTFILE=$outfile" installer/meikou.nsi
+          # /INPUTCHARSET UTF8：腳本是 UTF-8（沒有 BOM），不指定的話中文標題會變成亂碼
+          & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$env:MEIKOU_VERSION" "/DVIVERSION=$env:MEIKOU_VIVERSION" "/DSRCDIR=$stage" "/DOUTFILE=$outfile" installer/meikou.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed $LASTEXITCODE" }
           Get-ChildItem out | Format-Table Name, Length
 
@@ -223,8 +224,39 @@ jobs:
             Select-String -Path $log.FullName -Pattern '\[vcam\]|DShow|dshow|\[crash\]' -Encoding UTF8 | Select-Object -First 80 | ForEach-Object { $_.Line }
           }
           if (Test-Path "$st\rtmp_sink.json") { Get-Content "$st\rtmp_sink.json" -Encoding UTF8 }
-          # 解除安裝：程式資料夾、捷徑、登錄都要清乾淨
+          # 更新安裝：虛擬攝影機元件正被別的程式（會議軟體、瀏覽器）載入時，用新版安裝檔覆蓋安裝也要成功、不跳錯誤
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\Meikou Live Studio 2'
+          $vdll = Join-Path $dir 'core\win-dshow\data\obs-virtualcam-module64.dll'
+          if (Test-Path $vdll) {
+            $hold = Join-Path $env:RUNNER_TEMP 'hold-dll.ps1'
+            Set-Content -Path $hold -Encoding utf8 -Value @'
+          param([string]$Dll)
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern System.IntPtr LoadLibraryW(string p);'
+          $h = [W.K]::LoadLibraryW($Dll)
+          Write-Host "holder loaded: $h"
+          Start-Sleep 240
+          '@
+            $holder = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',$hold,'-Dll',$vdll -PassThru
+            Start-Sleep 5
+            $locked = $false
+            try { $fs = [IO.File]::Open($vdll, 'Open', 'ReadWrite', 'None'); $fs.Close() } catch { $locked = $true }
+            $setup = Get-ChildItem out\*-Setup.exe | Select-Object -First 1
+            $u = Start-Process $setup.FullName -ArgumentList '/S' -PassThru
+            $done = $u.WaitForExit(180000)
+            if (-not $done) { $u.Kill() }
+            $want = (Get-FileHash (Get-ChildItem $stage -Recurse -Filter 'obs-virtualcam-module64.dll' | Select-Object -First 1).FullName).Hash
+            $got = if (Test-Path $vdll) { (Get-FileHash $vdll).Hash } else { '' }
+            Stop-Process $holder -ErrorAction SilentlyContinue
+            Start-Sleep 2
+            $j = Get-Content "$st\install.json" -Raw | ConvertFrom-Json
+            $j | Add-Member -NotePropertyName upgrade_test_dll_was_in_use -NotePropertyValue $locked
+            $j | Add-Member -NotePropertyName upgrade_while_in_use_finished -NotePropertyValue ($done -and $u.ExitCode -eq 0)
+            $j | Add-Member -NotePropertyName upgrade_wrote_new_virtualcam -NotePropertyValue ($got -eq $want)
+            $j | Add-Member -NotePropertyName upgrade_program_present -NotePropertyValue (Test-Path (Join-Path $dir 'bin\64bit\meikou-live-studio.exe'))
+            $j | ConvertTo-Json | Set-Content -Encoding utf8 "$st\install.json"
+            Write-Host "upgrade while in use: locked=$locked exit=$($u.ExitCode) hash_ok=$($got -eq $want)"
+          }
+          # 解除安裝：程式資料夾、捷徑、登錄都要清乾淨
           if (Test-Path "$dir\Uninstall.exe") {
             Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait
             for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep 1 }

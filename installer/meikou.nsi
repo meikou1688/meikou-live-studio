@@ -48,9 +48,37 @@ ShowUninstDetails nevershow
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "TradChinese"
 
+; 內建虛擬攝影機的元件會被會議軟體或瀏覽器（Zoom、Meet、Teams、WebEX…）載入使用。
+; Windows 不能覆寫使用中的 DLL，但可以改名：舊檔改名移開，新檔照常寫入，會議軟體重開後就用新版。
+; 移開的舊檔下次安裝時（已經沒人使用）會刪掉。$R9 = 檔案完整路徑
+Function MoveAsideIfInUse
+  Push $R8
+  Delete "$R9.old*"          ; 先清掉以前移開、現在沒人用的舊檔
+  IfFileExists "$R9" 0 mai_done
+  Delete "$R9"
+  IfFileExists "$R9" 0 mai_done
+  StrCpy $R8 0
+mai_loop:
+  IntOp $R8 $R8 + 1
+  IntCmp $R8 50 mai_done mai_try mai_done
+mai_try:
+  IfFileExists "$R9.old$R8" mai_loop
+  ClearErrors
+  Rename "$R9" "$R9.old$R8"
+  IfErrors mai_loop
+  DetailPrint "使用中的舊檔已移開：$R9"
+  Delete /REBOOTOK "$R9.old$R8"
+mai_done:
+  Pop $R8
+FunctionEnd
+
 Section "Install"
   nsExec::Exec 'taskkill /IM "${APPEXE}" /F'
   Sleep 500
+  StrCpy $R9 "$INSTDIR\core\win-dshow\data\obs-virtualcam-module64.dll"
+  Call MoveAsideIfInUse
+  StrCpy $R9 "$INSTDIR\core\win-dshow\data\obs-virtualcam-module32.dll"
+  Call MoveAsideIfInUse
   ; 舊版的外掛與資料先清掉，避免殘留不相容的檔案
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\obs-plugins"
@@ -101,7 +129,7 @@ Section "Uninstall"
 vcam_done:
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
-  RMDir /r "$INSTDIR"
+  RMDir /r /REBOOTOK "$INSTDIR" ; 會議軟體還開著、正在用虛擬攝影機的元件時，那個檔案重新開機後才刪得掉
   DeleteRegKey HKCU "${UNINSTKEY}"
   DeleteRegKey HKCU "Software\${APPNAME}"
   ; 移除程式時一併清掉記住的視窗版面（重新安裝會回到預設版面）；專案與其他設定保留
