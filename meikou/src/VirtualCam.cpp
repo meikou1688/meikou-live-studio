@@ -54,6 +54,7 @@ bool StartOut(void *data)
 	struct obs_video_info ovi;
 	obs_get_video_info(&ovi);
 	const uint64_t interval = ovi.fps_den * 10000000ULL / ovi.fps_num;
+	blog(LOG_INFO, "[vcam] output start %ux%u interval %llu", width, height, (unsigned long long)interval);
 
 	// 虛擬攝影機元件在會議軟體裡打開時，從這個檔案讀解析度與幀率
 	char res[64];
@@ -62,6 +63,7 @@ bool StartOut(void *data)
 	os_quick_write_utf8_file_safe(resFile, res, strlen(res), false, "tmp", nullptr);
 	bfree(resFile);
 
+	blog(LOG_INFO, "[vcam] creating shared memory");
 	v->vq = video_queue_create(width, height, interval);
 	if (!v->vq) {
 		obs_output_set_last_error(v->output, "虛擬攝影機的共用記憶體建立失敗（可能 OBS 的虛擬攝影機正在使用中）");

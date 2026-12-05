@@ -97,7 +97,7 @@ if(OS_WINDOWS)
   if(NOT TARGET OBS::shared-memory-queue)
     add_subdirectory("${CMAKE_SOURCE_DIR}/shared/obs-shared-memory-queue" obs-shared-memory-queue)
   endif()
-  target_link_libraries(obs-studio PRIVATE OBS::shared-memory-queue)
+  target_link_libraries(obs-studio PRIVATE OBS::shared-memory-queue dbghelp)
 endif()
 
 target_compile_definitions(obs-studio PRIVATE MEIKOU_VERSION="${MEIKOU_VERSION}")

@@ -203,6 +203,9 @@ jobs:
           Start-Sleep 2
           $bin = "$stage\bin\64bit"
           if ($env:MEIKOU_INSTALLED_BIN) { $bin = $env:MEIKOU_INSTALLED_BIN; Write-Host "self test runs the installed program: $bin" }
+          # 當機時用編譯資料夾裡同一次編譯的 .pdb 解出函式名稱與行號（安裝檔不含 .pdb）
+          $rd = Resolve-Path 'obs-studio/build_x64/rundir/RelWithDebInfo'
+          $env:MEIKOU_SYMBOL_PATH = "$rd\bin\64bit;$rd\obs-plugins\64bit"
           $p = Start-Process "$bin\meikou-live-studio.exe" -ArgumentList '--selftest','--report',"$st\report.json",'--shots',"$st",'--rtmp','rtmp://127.0.0.1:1935/live' -WorkingDirectory $bin -PassThru
           if (-not $p.WaitForExit(540000)) { $p.Kill(); Write-Host 'SELFTEST TIMEOUT' }
           Write-Host "selftest exit code: $($p.ExitCode)"

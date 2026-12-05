@@ -511,11 +511,13 @@ bool Engine::StartVirtualCam(std::string &error)
 		obs_output_release(vcamOutput_);
 		vcamOutput_ = nullptr;
 	}
+	blog(LOG_INFO, "[vcam] creating output");
 	vcamOutput_ = obs_output_create(vcam::kOutputId, "Meikou Virtual Camera", nullptr, nullptr);
 	if (!vcamOutput_) {
 		error = "無法建立虛擬攝影機輸出";
 		return false;
 	}
+	blog(LOG_INFO, "[vcam] starting output");
 	if (!obs_output_start(vcamOutput_)) {
 		const char *le = obs_output_get_last_error(vcamOutput_);
 		error = (le && *le) ? le : "虛擬攝影機無法開始";

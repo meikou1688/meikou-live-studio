@@ -7,6 +7,12 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <dbghelp.h>
+#else
+#include <csignal>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 #include <chrono>
 
@@ -96,6 +102,158 @@ void LogHandler(int level, const char *format, va_list args, void *)
 	}
 }
 
+
+// ------------------------------------------------------------ 當機紀錄
+// 程式當機時，把當機位置與呼叫順序寫進同一份紀錄檔，使用者把紀錄檔傳來就能找到原因。
+#ifdef _WIN32
+HANDLE g_crashFile = INVALID_HANDLE_VALUE;
+
+void CrashWrite(const char *text)
+{
+	if (g_crashFile == INVALID_HANDLE_VALUE)
+		return;
+	DWORD written = 0;
+	WriteFile(g_crashFile, text, (DWORD)strlen(text), &written, nullptr);
+}
+
+void DescribeAddress(HANDLE process, DWORD64 addr, char *out, size_t outSize)
+{
+	char module[MAX_PATH] = "?";
+	DWORD64 base = 0;
+	HMODULE hm = nullptr;
+	if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			       (LPCSTR)addr, &hm) && hm) {
+		GetModuleFileNameA(hm, module, MAX_PATH);
+		base = (DWORD64)hm;
+	}
+	const char *shortName = strrchr(module, '\\');
+	shortName = shortName ? shortName + 1 : module;
+
+	alignas(SYMBOL_INFO) char symBuf[sizeof(SYMBOL_INFO) + 256] = {};
+	auto *sym = reinterpret_cast<SYMBOL_INFO *>(symBuf);
+	sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+	sym->MaxNameLen = 255;
+	DWORD64 disp = 0;
+	IMAGEHLP_LINE64 line = {};
+	line.SizeOfStruct = sizeof(line);
+	DWORD lineDisp = 0;
+	const bool hasSym = SymFromAddr(process, addr, &disp, sym);
+	const bool hasLine = hasSym && SymGetLineFromAddr64(process, addr, &lineDisp, &line);
+	if (hasLine)
+		snprintf(out, outSize, "%s+0x%llx %s+0x%llx (%s:%lu)", shortName, (unsigned long long)(addr - base),
+			 sym->Name, (unsigned long long)disp, line.FileName, (unsigned long)line.LineNumber);
+	else if (hasSym)
+		snprintf(out, outSize, "%s+0x%llx %s+0x%llx", shortName, (unsigned long long)(addr - base), sym->Name,
+			 (unsigned long long)disp);
+	else
+		snprintf(out, outSize, "%s+0x%llx", shortName, (unsigned long long)(addr - base));
+}
+
+LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep)
+{
+	static std::atomic<bool> once{false};
+	if (once.exchange(true))
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	HANDLE process = GetCurrentProcess();
+	// 符號：程式所在資料夾，另外可用 MEIKOU_SYMBOL_PATH 指定（自動巡檢用編譯資料夾的 .pdb）
+	char exeDir[MAX_PATH] = {};
+	GetModuleFileNameA(nullptr, exeDir, MAX_PATH);
+	if (char *slash = strrchr(exeDir, '\\'))
+		*slash = '\0';
+	char searchPath[4096] = {};
+	char extra[3000] = {};
+	GetEnvironmentVariableA("MEIKOU_SYMBOL_PATH", extra, sizeof(extra));
+	snprintf(searchPath, sizeof(searchPath), "%s%s%s", exeDir, extra[0] ? ";" : "", extra);
+	SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
+	SymInitialize(process, searchPath, TRUE);
+
+	char line[1400];
+	char where[1024];
+	const EXCEPTION_RECORD *er = ep->ExceptionRecord;
+	DescribeAddress(process, (DWORD64)er->ExceptionAddress, where, sizeof(where));
+	snprintf(line, sizeof(line), "\n[crash] 程式當機：例外 0x%08lx，位置 %s，執行緒 %lu\n", (unsigned long)er->ExceptionCode,
+		 where, (unsigned long)GetCurrentThreadId());
+	CrashWrite(line);
+	if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2) {
+		snprintf(line, sizeof(line), "[crash] %s 位址 0x%llx\n", er->ExceptionInformation[0] ? "寫入" : "讀取",
+			 (unsigned long long)er->ExceptionInformation[1]);
+		CrashWrite(line);
+	}
+
+	CONTEXT ctx = *ep->ContextRecord;
+	STACKFRAME64 frame = {};
+#if defined(_M_X64)
+	const DWORD machine = IMAGE_FILE_MACHINE_AMD64;
+	frame.AddrPC.Offset = ctx.Rip;
+	frame.AddrFrame.Offset = ctx.Rbp;
+	frame.AddrStack.Offset = ctx.Rsp;
+#elif defined(_M_ARM64)
+	const DWORD machine = IMAGE_FILE_MACHINE_ARM64;
+	frame.AddrPC.Offset = ctx.Pc;
+	frame.AddrFrame.Offset = ctx.Fp;
+	frame.AddrStack.Offset = ctx.Sp;
+#else
+	const DWORD machine = IMAGE_FILE_MACHINE_I386;
+	frame.AddrPC.Offset = ctx.Eip;
+	frame.AddrFrame.Offset = ctx.Ebp;
+	frame.AddrStack.Offset = ctx.Esp;
+#endif
+	frame.AddrPC.Mode = frame.AddrFrame.Mode = frame.AddrStack.Mode = AddrModeFlat;
+	for (int i = 0; i < 48; i++) {
+		if (!StackWalk64(machine, process, GetCurrentThread(), &frame, &ctx, nullptr, SymFunctionTableAccess64,
+				 SymGetModuleBase64, nullptr) ||
+		    frame.AddrPC.Offset == 0)
+			break;
+		DescribeAddress(process, frame.AddrPC.Offset, where, sizeof(where));
+		snprintf(line, sizeof(line), "[crash]   #%02d %s\n", i, where);
+		CrashWrite(line);
+	}
+	FlushFileBuffers(g_crashFile);
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void InstallCrashHandler(const std::filesystem::path &file)
+{
+	g_crashFile = CreateFileW(file.wstring().c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+				  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	SetUnhandledExceptionFilter(CrashFilter);
+}
+#else
+int g_crashFd = -1;
+
+void CrashWriteFd(const char *text)
+{
+	if (g_crashFd >= 0) {
+		ssize_t r = write(g_crashFd, text, strlen(text));
+		(void)r;
+	}
+}
+
+void CrashSignal(int sig)
+{
+	const char *name = sig == SIGSEGV ? "SIGSEGV" : sig == SIGBUS ? "SIGBUS" : sig == SIGABRT ? "SIGABRT"
+						 : sig == SIGILL ? "SIGILL" : sig == SIGFPE ? "SIGFPE" : "signal";
+	CrashWriteFd("\n[crash] 程式當機：");
+	CrashWriteFd(name);
+	CrashWriteFd("\n");
+	void *frames[64];
+	const int n = backtrace(frames, 64);
+	if (g_crashFd >= 0)
+		backtrace_symbols_fd(frames, n, g_crashFd);
+	// 交回系統預設處理（產生系統當機報告）
+	signal(sig, SIG_DFL);
+	raise(sig);
+}
+
+void InstallCrashHandler(const std::filesystem::path &file)
+{
+	g_crashFd = open(file.c_str(), O_WRONLY | O_APPEND | O_CREAT, 0644);
+	for (int sig : {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE})
+		signal(sig, CrashSignal);
+}
+#endif
+
 } // namespace
 
 void InitLogging(const std::string &logDir)
@@ -116,6 +274,8 @@ void InitLogging(const std::string &logDir)
 		const auto u8 = file.u8string();
 		g_path.assign(reinterpret_cast<const char *>(u8.data()), u8.size());
 	}
+
+	InstallCrashHandler(file);
 
 	// 只保留最近 20 份紀錄
 	std::vector<std::filesystem::path> logs;
