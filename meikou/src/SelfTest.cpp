@@ -28,6 +28,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QPainter>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -681,6 +682,50 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		pump(1500);
 		const QColor midOut = grab.Average(sx0, sy0, sx1, sy1);
 		pump(2200);
+		// 圖片疊加（PNG，有透明邊）與圖片訊號源圖層：使用者的姓名條、「直播準備中」都是圖片
+		const QString pngPath = QDir(configDir).filePath(QStringLiteral("selftest-fade.png"));
+		{
+			QImage png(600, 300, QImage::Format_ARGB32);
+			png.fill(Qt::transparent);
+			QPainter pt(&png);
+			pt.setRenderHint(QPainter::Antialiasing);
+			pt.setBrush(QColor(0, 255, 0));
+			pt.setPen(Qt::NoPen);
+			pt.drawRoundedRect(QRectF(20, 20, 560, 260), 40, 40);
+			pt.end();
+			png.save(pngPath);
+		}
+		GraphicSpec imgSpec;
+		imgSpec.kind = "image";
+		imgSpec.file = pngPath.toStdString();
+		ApplyGraphicDefaults(imgSpec);
+		imgSpec.file = pngPath.toStdString();
+		Overlay *ovImg = engine.AddOverlay(imgSpec, "轉場測試圖片");
+		Input *sceneI = engine.CreateScene("轉場測試 D");
+		engine.SetPreview(sceneI);
+		engine.ComposeOnPreview(red);
+		obs_sceneitem_t *imgItem = ovImg ? engine.AddOverlayToScene(sceneI, ovImg) : nullptr;
+		pump(300);
+		CanvasRect ir;
+		const bool imgOk = imgItem && engine.TargetRect({std::string(), obs_sceneitem_get_id(imgItem)}, ir);
+		const int iw = (int)(ir.x1 - ir.x0), ih = (int)(ir.y1 - ir.y0);
+		const int ix0 = (int)ir.x0 + iw / 3, ix1 = (int)ir.x1 - iw / 3, iy0 = (int)ir.y0 + ih / 3, iy1 = (int)ir.y1 - ih / 3;
+		engine.Auto(); // 播出 D（紅＋綠色圖片）淡入
+		pump(1500);
+		const QColor imgMid = grab.Average(ix0, iy0, ix1, iy1);
+		pump(2200);
+		const QColor imgFull = grab.Average(ix0, iy0, ix1, iy1);
+		engine.SetPreview(sceneP);
+		engine.Auto(); // 淡出
+		pump(1500);
+		const QColor imgOut = grab.Average(ix0, iy0, ix1, iy1);
+		pump(2200);
+		blog(LOG_INFO, "[selftest] fade image overlay: full %s in %s out %s", Rgb(imgFull).toUtf8().constData(),
+		     Rgb(imgMid).toUtf8().constData(), Rgb(imgOut).toUtf8().constData());
+		rep.Check(QStringLiteral("淡入淡出途中，圖片疊加（PNG）是半透明的原色"),
+			  imgOk && notGray(imgMid) && notGray(imgOut),
+			  QStringLiteral("圖片 %1；淡入中 %2；淡出中 %3").arg(Rgb(imgFull), Rgb(imgMid), Rgb(imgOut)));
+
 		// 對照組：一般的純色訊號源圖層（藍色子母畫面）
 		Input *sceneR = engine.CreateScene("轉場測試 C");
 		engine.SetPreview(sceneR);
@@ -711,6 +756,9 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		engine.SetPreview(text);
 		if (ovCard)
 			engine.RemoveOverlay(ovCard->uid);
+		if (ovImg)
+			engine.RemoveOverlay(ovImg->uid);
+		engine.RemoveInput(sceneI->uid);
 		engine.RemoveInput(sceneR->uid);
 		engine.RemoveInput(sceneQ->uid);
 		engine.RemoveInput(sceneP->uid);
