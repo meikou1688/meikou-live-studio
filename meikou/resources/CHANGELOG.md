@@ -2,7 +2,7 @@
 
 創作者：Meikou。核心是 OBS 官方穩定版 33.0.3。
 
-## 下一版
+## 2.0.0-m2.77（2026-12-05）
 - 新增「會議模式」（頂列）：把播出畫面帶進 Zoom、Google Meet、WebEx、Teams。
   - Windows：內建虛擬攝影機「Meikou Virtual Camera」。第一次按「安裝虛擬攝影機」，Windows 會請你允許系統管理員權限（只要一次），之後在會議軟體的攝影機選 Meikou Virtual Camera。虛擬攝影機只有畫面，聲音請選麥克風或用 NDI 做法。下次開啟程式會自動接上；解除安裝時會一併移除。
   - Windows 與 Mac：NDI 做法（畫面＋聲音）——一鍵開 NDI 輸出，檢查有沒有裝 NDI Tools（沒裝就帶你到官方下載），並逐步說明 Zoom／Meet／WebEx／Teams 要選哪個攝影機與麥克風。
