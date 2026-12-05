@@ -98,6 +98,14 @@ if(OS_WINDOWS)
     add_subdirectory("${CMAKE_SOURCE_DIR}/shared/obs-shared-memory-queue" obs-shared-memory-queue)
   endif()
   target_link_libraries(obs-studio PRIVATE OBS::shared-memory-queue dbghelp)
+  # OBS 的 shared-memory-queue.c 沒有 #include <stdlib.h>，靠 windows.h 間接帶進 malloc。
+  # 我們用 WIN32_LEAN_AND_MEAN，windows.h 不會帶進來，C 會把 malloc 當成回傳 int，
+  # 64 位元指標被截斷，一開虛擬攝影機就當機。這裡強制先載入標頭，並把「未宣告的函式」當成錯誤。
+  set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/shared/obs-shared-memory-queue/shared-memory-queue.c"
+    "${CMAKE_SOURCE_DIR}/shared/obs-tiny-nv12-scale/tiny-nv12-scale.c"
+    TARGET_DIRECTORY obs-studio
+    PROPERTIES COMPILE_OPTIONS "/FIstdlib.h;/FIstring.h;/we4013")
 endif()
 
 target_compile_definitions(obs-studio PRIVATE MEIKOU_VERSION="${MEIKOU_VERSION}")
