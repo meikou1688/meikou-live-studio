@@ -1,4 +1,5 @@
 #include "Engine.hpp"
+#include "Gpu.hpp"
 #include "GraphicsRender.hpp"
 #include "Log.hpp"
 #include "MainWindow.hpp"
@@ -170,6 +171,17 @@ int main(int argc, char *argv[])
 	int ret = 0;
 	{
 		meikou::Engine engine;
+		{
+			// 顯示卡：預設自動選獨立顯示卡（筆電的內顯效能差、舊驅動有繪圖錯誤）
+			const auto adapters = meikou::gpu::List();
+			for (const auto &a : adapters)
+				blog(LOG_INFO, "[gpu] %u: %s (%llu MB%s)", a.index, a.name.c_str(),
+				     (unsigned long long)(a.dedicated / (1024 * 1024)), a.software ? ", software" : "");
+			std::string why;
+			const uint32_t pick = meikou::gpu::Choose(settings.value("video/adapter", -1).toInt(), adapters, why);
+			blog(LOG_INFO, "[gpu] using adapter %u: %s", pick, why.c_str());
+			engine.SetAdapter(pick);
+		}
 		std::string error;
 		if (!engine.Startup(configDir.toUtf8().toStdString(), kFps[fpsIndex].num, kFps[fpsIndex].den, error)) {
 			blog(LOG_ERROR, "Startup failed: %s", error.c_str());

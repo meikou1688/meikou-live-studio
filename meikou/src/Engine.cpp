@@ -306,7 +306,7 @@ bool Engine::ResetVideo(int fpsNum, int fpsDen, std::string &error)
 	ovi.output_width = 1920;
 	ovi.output_height = 1080;
 	ovi.output_format = VIDEO_FORMAT_NV12;
-	ovi.adapter = 0;
+	ovi.adapter = adapter_;
 	ovi.gpu_conversion = true;
 	ovi.colorspace = VIDEO_CS_709;
 	ovi.range = VIDEO_RANGE_PARTIAL;

@@ -16,6 +16,7 @@
 #include "MeetingDialog.hpp"
 #include "VirtualCam.hpp"
 #include "Engine.hpp"
+#include "Gpu.hpp"
 #include "GraphicSource.hpp"
 #include "GraphicsRender.hpp"
 #include "Log.hpp"
@@ -374,6 +375,43 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 
 	// ------------------------------------------------ 啟動
 	rep.Section(QStringLiteral("啟動"));
+	{
+		// 顯示卡選擇：筆電的內顯＋獨立顯示卡要選獨立顯示卡（使用者的內顯舊驅動讓轉場出現灰影）
+		std::vector<gpu::Adapter> laptop(3);
+		laptop[0].index = 0;
+		laptop[0].name = "Intel(R) UHD Graphics";
+		laptop[0].dedicated = 128ull << 20;
+		laptop[0].vendor = 0x8086;
+		laptop[1].index = 1;
+		laptop[1].name = "NVIDIA GeForce RTX 4060 Laptop GPU";
+		laptop[1].dedicated = 8ull << 30;
+		laptop[1].vendor = 0x10DE;
+		laptop[2].index = 2;
+		laptop[2].name = "Microsoft Basic Render Driver";
+		laptop[2].software = true;
+		std::string why;
+		const uint32_t autoPick = gpu::Choose(-1, laptop, why);
+		const uint32_t userPick = gpu::Choose(0, laptop, why);
+		const uint32_t gonePick = gpu::Choose(7, laptop, why);
+		rep.Check(QStringLiteral("顯示卡：自動選獨立顯示卡、可以手動指定、指定的不在就改回自動"),
+			  autoPick == 1 && userPick == 0 && gonePick == 1,
+			  QStringLiteral("自動 %1、指定 %2、不在 %3").arg(autoPick).arg(userPick).arg(gonePick));
+		const auto real = gpu::List();
+		const uint32_t realPick = gpu::Choose(-1, real, why);
+#ifdef _WIN32
+		const bool realOk = !real.empty() && std::any_of(real.begin(), real.end(), [&](const gpu::Adapter &a) {
+			return a.index == realPick;
+		});
+#else
+		const bool realOk = real.empty() && realPick == 0;
+#endif
+		QStringList names;
+		for (const auto &a : real)
+			names << QString::fromStdString(a.name);
+		rep.Check(QStringLiteral("顯示卡：列出這台電腦的顯示卡並選出一張"), realOk,
+			  QStringLiteral("%1 → %2").arg(names.join(QStringLiteral("、")), QString::fromStdString(why)));
+		engine.SetAdapter(realPick);
+	}
 	std::string err;
 	const bool started = engine.Startup(configDir.toUtf8().toStdString(), 30, 1, err);
 	rep.Check(QStringLiteral("引擎啟動（1920×1080 30fps）"), started, QString::fromUtf8(err.c_str()));

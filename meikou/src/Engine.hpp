@@ -133,6 +133,9 @@ public:
 	bool Startup(const std::string &configDir, int fpsNum, int fpsDen, std::string &error);
 	void Shutdown();
 	bool ResetVideo(int fpsNum, int fpsDen, std::string &error);
+	// 畫面引擎用哪一張顯示卡（libobs adapter 編號）；要在 Startup 之前設定，之後換要重開程式
+	void SetAdapter(uint32_t index) { adapter_ = index; }
+	uint32_t Adapter() const { return adapter_; }
 	bool OutputsActive() const;
 	void Tick(); // 每秒由介面呼叫：更新時鐘疊加、碼率統計
 
@@ -298,6 +301,7 @@ private:
 	obs_output_t *ndiOutput_ = nullptr;
 	obs_output_t *replayOutput_ = nullptr;
 	obs_output_t *vcamOutput_ = nullptr;
+	uint32_t adapter_ = 0;
 	int replaySeconds_ = 20;
 	static void OnReplaySaved(void *param, calldata_t *cd);
 	std::string ndiName_;

@@ -1,4 +1,5 @@
 #include "MainWindow.hpp"
+#include "Gpu.hpp"
 #include "FlowLayout.hpp"
 #include "MediaControl.hpp"
 #include "MeetingDialog.hpp"
@@ -871,6 +872,36 @@ QWidget *MainWindow::BuildOutputTab()
 	ef->addRow(QStringLiteral("編碼器"), encoderBox_);
 	ef->addRow(QStringLiteral("視訊碼率"), bitrateBox_);
 	ef->addRow(QStringLiteral("幀率"), fpsBox_);
+	{
+		// 畫面引擎用的顯示卡（Windows 有兩張以上時才顯示；換了要重開程式）
+		const auto adapters = gpu::List();
+		if (adapters.size() > 1) {
+			auto *gpuBox = new QComboBox;
+			gpuBox->setObjectName(QStringLiteral("gpuBox"));
+			gpuBox->addItem(QStringLiteral("自動（獨立顯示卡優先）"), -1);
+			for (const auto &a : adapters)
+				if (!a.software)
+					gpuBox->addItem(QString::fromStdString(a.name), (int)a.index);
+			QSettings st;
+			const int cur = gpuBox->findData(st.value("video/adapter", -1).toInt());
+			gpuBox->setCurrentIndex(cur >= 0 ? cur : 0);
+			gpuBox->setToolTip(QStringLiteral("筆電通常有內顯和獨立顯示卡，用獨立顯示卡畫面比較順、轉場也不會出錯。\n"
+							  "目前使用：%1。變更後重新開啟程式才會生效。")
+						   .arg(QString::fromStdString([&] {
+							   for (const auto &a : adapters)
+								   if (a.index == engine_.Adapter())
+									   return a.name;
+							   return std::string("—");
+						   }())));
+			connect(gpuBox, &QComboBox::activated, this, [this, gpuBox](int) {
+				QSettings st;
+				st.setValue("video/adapter", gpuBox->currentData().toInt());
+				QMessageBox::information(this, QStringLiteral("顯示卡"),
+							 QStringLiteral("已儲存。重新開啟 Meikou Live Studio 後就會使用新的顯示卡。"));
+			});
+			ef->addRow(QStringLiteral("顯示卡"), gpuBox);
+		}
+	}
 	ef->addRow(QString(), lowLatencyBox_);
 	ef->addRow(QString(), dynBitrateBox_);
 	ef->addRow(QStringLiteral("推流延遲"), delayBox_);
