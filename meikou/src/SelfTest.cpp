@@ -2256,9 +2256,16 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			Input *tone = engine.AddInput(kToneId, "測試音", nullptr);
 			auto measure = [&] {
 				pump(700); // 等 OBS 的音訊緩衝跟上
-				meter.Reset();
-				pump(600);
-				return meter.Rms();
+				// 量三段取中間值：GitHub 的 Mac 測試機偶爾短暫斷音，單一段會被拉低
+				// （2026-12-04 每週檢查：−6 dB 量到 0.316 倍）。標準不變。
+				double v[3];
+				for (double &x : v) {
+					meter.Reset();
+					pump(400);
+					x = meter.Rms();
+				}
+				std::sort(v, v + 3);
+				return v[1];
 			};
 			if (tone && tone->audioOnly && tone->channel) {
 				const double on = measure();

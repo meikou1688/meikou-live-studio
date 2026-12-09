@@ -51,6 +51,7 @@ std::vector<Adapter> List()
 
 uint32_t Choose(int preferred, const std::vector<Adapter> &list, std::string &why)
 {
+	why.clear();
 	if (list.empty()) {
 		why = "系統預設";
 		return 0;
