@@ -6,6 +6,9 @@
 
 > 本專案不是 OBS Project 的官方產品，也不隸屬於 OBS Project。
 
+**English:** Meikou Live Studio is a free, open-source (GPL-2.0-or-later) live production switcher for Windows and macOS, built on the open-source OBS Studio core (libobs) with its own Qt user interface. Releases are built and self-tested on both platforms by GitHub Actions from this repository.
+[Code signing policy](CODE_SIGNING.md) · [Privacy policy](PRIVACY.md)
+
 ## 下載
 
 到 [Releases](../../releases) 下載最新版本：
@@ -13,7 +16,8 @@
 **Windows 10／11（64 位元）**
 - `*-Windows-x64-Setup.exe`：點兩下就會自動安裝，裝好自動開啟，並建立桌面捷徑。
 - `*-Windows-x64-portable.zip`：免安裝版，解壓縮後執行 `bin\64bit\meikou-live-studio.exe`。
-- 安裝檔尚未數位簽章，Windows 可能跳出 SmartScreen 警告，按「其他資訊 → 仍要執行」。
+- 程式碼簽章：Windows 版正在申請 SignPath Foundation 的開源專案免費簽章（[Code signing policy](CODE_SIGNING.md)）。Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+- 簽章核准之前的版本還沒有數位簽章，Windows 可能跳出 SmartScreen 警告，按「其他資訊 → 仍要執行」。
 
 **macOS 13 以上（Apple Silicon M 系列晶片）**
 - `*-macOS-AppleSilicon.pkg`：點兩下安裝到「應用程式」資料夾。
@@ -31,7 +35,7 @@
 - 手機攝影機：搭配免費的 **Meikou Live Mobile**（Android 手機 APP），把手機當無線攝影機。「＋ 新增訊號源 → 手機攝影機」後，手機掃 QR Code 或在區網自動搜尋就能連上（SRT 傳輸）；這台被切到播出時手機亮紅框、預覽時亮綠框（Tally）。同一個 Wi‑Fi 可以自動搜尋；手機在外面用 4G／5G 時，勾選「外網連線」讓 Studio 自動開埠（UPnP），或改用 Tailscale。畫面以 SRT AES-128 加密，密碼在 QR Code 裡。第一次使用時請允許防火牆／區域網路權限（使用 UDP 47800、TCP 47801，以及每台手機一個 SRT 埠，從 9001 開始）
 - 1920×1080 輸出，24／25／29.97／30／60 fps
 
-串流金鑰只存在你自己的電腦上，不會上傳。
+串流金鑰只存在你自己的電腦上，不會上傳。程式不收集任何使用資料，所有連線都在 [隱私權政策](PRIVACY.md) 列出，並說明怎麼關閉。
 
 ## 發布規則
 

@@ -87,7 +87,17 @@ set(
 )
 
 if(OS_WINDOWS)
-  target_sources(obs-studio PRIVATE resources/meikou.rc resources/meikou.manifest)
+  # 程式的版本資訊與安裝檔相同（產品名稱、版本字串、2.0.0.<編譯編號>）
+  if(MEIKOU_BUILD_NUMBER STREQUAL "")
+    set(MEIKOU_BUILD_NUMBER 0)
+  endif()
+  string(REPLACE "." "," MEIKOU_RC_NUMERIC "${MEIKOU_VERSION_NUMERIC},${MEIKOU_BUILD_NUMBER}")
+  if(DEFINED ENV{MEIKOU_VIVERSION})
+    string(REPLACE "." "," MEIKOU_RC_NUMERIC "$ENV{MEIKOU_VIVERSION}")
+  endif()
+  set(MEIKOU_RC_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/meikou.ico")
+  configure_file(resources/meikou.rc.in "${CMAKE_CURRENT_BINARY_DIR}/meikou.rc" @ONLY)
+  target_sources(obs-studio PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/meikou.rc" resources/meikou.manifest)
   target_compile_definitions(obs-studio PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 

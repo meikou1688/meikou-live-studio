@@ -187,6 +187,8 @@ jobs:
             start_menu = (Test-Path $menu)
             desktop_shortcut = (Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Meikou Live Studio 2.lnk'))
             font_installed = (Test-Path (Join-Path $dir 'bin\64bit\fonts\NotoSansTC-Bold.ttf'))
+            # 程式與安裝檔的產品名稱、版本要一致（SignPath 程式碼簽章的要求）
+            exe_version_matches = ((Test-Path $exe) -and (Get-Item $exe).VersionInfo.ProductVersion -eq $env:MEIKOU_VERSION -and (Get-Item $exe).VersionInfo.ProductName -eq 'Meikou Live Studio' -and (Get-Item $setup.FullName).VersionInfo.ProductVersion -eq $env:MEIKOU_VERSION)
           }
           $r | ConvertTo-Json | Set-Content -Encoding utf8 selftest\install.json
           Get-Content selftest\install.json
