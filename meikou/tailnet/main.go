@@ -83,7 +83,8 @@ func main() {
 	if os.Getenv("MEIKOU_TAILNET_TEST") == "1" {
 		netns.SetEnabled(false) // 只給自動測試用：測試用的控制伺服器在 127.0.0.1
 	}
-	// 不把除錯記錄上傳到 Tailscale 的記錄伺服器
+	// 不把除錯記錄上傳到 Tailscale 的記錄伺服器：tsnet 不看 TS_NO_LOGS_NO_SUPPORT，
+	// 所以 CI 一律用 -tags ts_omit_logtail 編譯（拿掉記錄上傳功能）；這行留著給其他元件
 	os.Setenv("TS_NO_LOGS_NO_SUPPORT", "true")
 	log.SetOutput(os.Stderr)
 	log.SetFlags(log.LstdFlags)
