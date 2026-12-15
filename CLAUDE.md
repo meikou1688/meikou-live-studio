@@ -37,6 +37,7 @@
    - OBS 核心（含 OBS 帶進來的 Qt、FFmpeg 等相依套件）；
    - NDI（SDK 標頭與 NDI Runtime）；
    - yt-dlp、Deno；
+   - Tailscale（內建連線元件 `meikou/tailnet` 用的 tsnet；Dependabot 每週檢查，Go 版本跟著 go.mod）；
    - GitHub Actions 元件與測試機；
    - 其他之後加入、會影響本軟體功能的元件。
 2. **自動化**：`.github/workflows/obs-core-update.yml`（Upstream updates）每週一、週四檢查。

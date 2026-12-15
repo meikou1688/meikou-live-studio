@@ -2,10 +2,15 @@
 #include "Engine.hpp"
 #include "PhoneLink.hpp"
 #include "RemoteAccess.hpp"
+#include "Tailnet.hpp"
 #include "third_party/qrcodegen/qrcodegen.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QUrl>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
@@ -95,7 +100,7 @@ PhoneDialog::PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::str
 		"<b>連線步驟</b><ol style='margin-left:-20px'>"
 		"<li>手機開啟 <b>Meikou Live Mobile</b>，切到「導播機」模式，按「連線導播機」。</li>"
 		"<li>按「掃描 QR Code」掃左邊的圖。和這台電腦在同一個 Wi‑Fi 時，也可以直接在「搜尋到的導播機」清單點選。</li>"
-		"<li>手機在外面用 4G／5G：先勾選下方「外網連線」，再掃 QR Code。</li>"
+		"<li>手機在外面用 4G／5G：勾選下方「內建 Tailscale」並登入（或勾選「外網連線」），再掃 QR Code。</li>"
 		"</ol>"
 		"連上後，這個訊號源被切到<b style='color:#E0263A'>播出</b>時手機會亮紅框，"
 		"在<b style='color:#34C27A'>預覽</b>時亮綠框。畫面以 SRT 加密傳送，密碼在 QR Code 裡。<br><br>"
@@ -110,6 +115,28 @@ PhoneDialog::PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::str
 	remoteStatus_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	remoteStatus_->setStyleSheet(QStringLiteral("color:#A3A9B3"));
 	right->addWidget(remoteStatus_);
+
+	// 內建 Tailscale：不用另外安裝 Tailscale
+	tailBox_ = new QCheckBox(QStringLiteral("內建 Tailscale（不用另外安裝，手機在任何網路都能連回來）"));
+	right->addWidget(tailBox_);
+	tailStatus_ = new QLabel;
+	tailStatus_->setWordWrap(true);
+	tailStatus_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	tailStatus_->setStyleSheet(QStringLiteral("color:#A3A9B3"));
+	right->addWidget(tailStatus_);
+	auto *tailRow = new QHBoxLayout;
+	tailLogin_ = new QPushButton(QStringLiteral("登入…"));
+	tailLogin_->setObjectName(QStringLiteral("accent"));
+	tailKey_ = new QPushButton(QStringLiteral("用登入金鑰…"));
+	tailServer_ = new QPushButton(QStringLiteral("自架伺服器…"));
+	tailLogout_ = new QPushButton(QStringLiteral("登出"));
+	tailRow->addWidget(tailLogin_);
+	tailRow->addWidget(tailKey_);
+	tailRow->addWidget(tailServer_);
+	tailRow->addWidget(tailLogout_);
+	tailRow->addStretch(1);
+	right->addLayout(tailRow);
+
 	error_ = new QLabel;
 	error_->setWordWrap(true);
 	error_->setStyleSheet(QStringLiteral("color:#F2A33A"));
@@ -144,6 +171,48 @@ PhoneDialog::PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::str
 		RefreshStatus();
 	});
 	connect(link_.Remote(), &RemoteAccess::Changed, this, &PhoneDialog::RefreshStatus);
+
+	Tailnet *tn = link_.Tail();
+	tailBox_->setChecked(tn->Enabled());
+	connect(tailBox_, &QCheckBox::toggled, this, [this](bool on) {
+		link_.RefreshRemotePorts();
+		link_.Tail()->SetEnabled(on);
+		RefreshStatus();
+	});
+	connect(tailLogin_, &QPushButton::clicked, this, [this] {
+		const QString url = link_.Tail()->AuthUrl();
+		if (!url.isEmpty())
+			QDesktopServices::openUrl(QUrl(url));
+	});
+	connect(tailKey_, &QPushButton::clicked, this, [this] {
+		bool ok = false;
+		const QString key = QInputDialog::getText(
+			this, QStringLiteral("用登入金鑰登入"),
+			QStringLiteral("貼上 Tailscale（或 Headscale）的登入金鑰 auth key。\n"
+				       "金鑰只用來登入這一次，不會存進設定或記錄檔。"),
+			QLineEdit::Password, QString(), &ok);
+		if (ok && !key.trimmed().isEmpty()) {
+			link_.RefreshRemotePorts();
+			link_.Tail()->LoginWithKey(key);
+			RefreshStatus();
+		}
+	});
+	connect(tailServer_, &QPushButton::clicked, this, [this] {
+		bool ok = false;
+		const QString url = QInputDialog::getText(
+			this, QStringLiteral("自架伺服器（Headscale）"),
+			QStringLiteral("自架 Headscale 的網址，例如 https://hs.example.com\n留空白＝使用 Tailscale 官方。"),
+			QLineEdit::Normal, link_.Tail()->ControlUrl(), &ok);
+		if (ok) {
+			link_.Tail()->SetControlUrl(url);
+			RefreshStatus();
+		}
+	});
+	connect(tailLogout_, &QPushButton::clicked, this, [this] {
+		link_.Tail()->Logout();
+		RefreshStatus();
+	});
+	connect(tn, &Tailnet::Changed, this, &PhoneDialog::RefreshStatus);
 	timer_ = new QTimer(this);
 	timer_->setInterval(500);
 	connect(timer_, &QTimer::timeout, this, &PhoneDialog::RefreshStatus);
@@ -189,13 +258,26 @@ void PhoneDialog::RefreshStatus()
 		const QStringList ts = RemoteAccess::TailscaleAddresses();
 		if (!ts.isEmpty())
 			text += QStringLiteral("\nTailscale：已偵測到（%1），手機也登入同一個 Tailscale 帳號就能從任何網路連線。").arg(ts.first());
-		else if (r->GetState() == RemoteAccess::State::SharedIp || r->GetState() == RemoteAccess::State::NoRouter ||
-			 r->GetState() == RemoteAccess::State::Failed)
-			text += QStringLiteral("\nTailscale：到 tailscale.com 免費下載，電腦和手機登入同一個帳號後，重新開這個視窗並掃描 QR Code。");
+		else if (!link_.Tail()->Enabled() &&
+			 (r->GetState() == RemoteAccess::State::SharedIp || r->GetState() == RemoteAccess::State::NoRouter ||
+			  r->GetState() == RemoteAccess::State::Failed))
+			text += QStringLiteral("\n外網連不進來時，請勾選下方「內建 Tailscale」並登入，不用另外安裝程式。");
 		remoteStatus_->setText(text);
 		remoteBox_->blockSignals(true);
 		remoteBox_->setChecked(r->Enabled());
 		remoteBox_->blockSignals(false);
+
+		Tailnet *tn = link_.Tail();
+		tailStatus_->setText(tn->StatusText());
+		tailBox_->blockSignals(true);
+		tailBox_->setChecked(tn->Enabled());
+		tailBox_->blockSignals(false);
+		const bool on = tn->Enabled();
+		tailLogin_->setVisible(on && tn->GetState() == Tailnet::State::NeedsLogin);
+		tailLogin_->setEnabled(!tn->AuthUrl().isEmpty());
+		tailKey_->setVisible(on && tn->GetState() != Tailnet::State::Running);
+		tailServer_->setVisible(on && tn->GetState() != Tailnet::State::Running);
+		tailLogout_->setVisible(on && tn->GetState() == Tailnet::State::Running);
 	}
 
 	if (!link_.Running() || !link_.Error().isEmpty())

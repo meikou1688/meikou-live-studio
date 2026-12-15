@@ -59,4 +59,5 @@
 
 本專案以 GNU General Public License v2.0 或更新版本（GPL-2.0-or-later）釋出，詳見 [LICENSE](LICENSE)。
 內含的 OBS Studio／libobs、FFmpeg、x264 等元件依其各自的授權條款使用；Qt 6 依 LGPL-3.0 使用；
-QR Code 產生使用 Project Nayuki 的 QR Code generator library（MIT）。
+QR Code 產生使用 Project Nayuki 的 QR Code generator library（MIT）；
+內建 Tailscale 連線元件（`meikou/tailnet`）使用 Tailscale 的 tsnet（BSD-3-Clause）。

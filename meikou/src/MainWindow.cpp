@@ -331,6 +331,7 @@ MainWindow::MainWindow(Engine &engine, const QString &projectPath, QWidget *pare
 	UpdatePhoneButton();
 	if (QSettings().value("phone/remote", false).toBool())
 		phone_->SetRemoteEnabled(true); // 上次有開外網連線
+	phone_->RefreshRemotePorts();       // 內建 Tailscale 要轉送的埠
 
 }
 

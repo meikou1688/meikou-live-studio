@@ -16,6 +16,7 @@ Meikou Live Studio 不收集、不上傳任何使用資料或個人資料，沒�
 | NDI | 區域網路內的 NDI 裝置（使用你自行安裝的官方 NDI Runtime） | 只有你使用 NDI 訊號源或開啟 NDI 輸出 | 不使用 NDI |
 | 手機攝影機 Phone camera | 區域網路內的 Meikou Live Mobile（UDP 47800、TCP 47801、SRT 9001 起，畫面以 AES-128 加密） | 只有你新增「手機攝影機」訊號源 | 刪除訊號源 |
 | 外網連線 Remote access | 你家裡的路由器（UPnP，請它開啟上列連接埠並查詢對外 IP） | 只有你在手機攝影機視窗勾選「外網連線」 | 取消勾選，程式會刪除開啟的連接埠 |
+| 內建 Tailscale Built-in Tailscale | Tailscale 官方的協調伺服器與中繼伺服器（`controlplane.tailscale.com`、DERP），或你自己填的 Headscale 伺服器；登入資料存在這台電腦的應用程式資料夾 `tailnet`；不上傳除錯記錄 | 只有你在手機攝影機視窗勾選「內建 Tailscale」 | 取消勾選；按「登出」會清除這台電腦在 tailnet 的登入 |
 | 內建虛擬攝影機 Virtual camera（Windows） | 不連網路，只在這台電腦提供攝影機畫面給會議軟體 | 只有你在「會議模式」開啟 | 關閉，或「移除虛擬攝影機」 |
 
 ## Data stored on your computer（存在你電腦上的資料）

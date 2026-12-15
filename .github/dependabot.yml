@@ -12,3 +12,15 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # 內建 Tailscale 連線元件（tsnet）：Tailscale 有新版就跟（規則四）
+  - package-ecosystem: gomod
+    directory: /meikou/tailnet
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: Asia/Taipei
+    groups:
+      tailscale:
+        patterns: ["*"]

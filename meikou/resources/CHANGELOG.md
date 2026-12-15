@@ -2,6 +2,11 @@
 
 創作者：Meikou。核心是 OBS 官方穩定版 33.0.3。
 
+## 下一版
+- 內建 Tailscale（Windows 與 Mac）：電腦不用再另外安裝 Tailscale。在「手機攝影機」視窗勾選「內建 Tailscale」，按「登入」用瀏覽器登入你的 Tailscale 帳號，導播機就會加入你的 tailnet；手機在外面用 4G／5G 也能連回來，QR Code 會自動帶入內建 Tailscale 的位址。也可以用登入金鑰登入，或填自架的 Headscale 伺服器，完全不經過 Tailscale 官方。只有導播機自己的連線走 Tailscale，不建虛擬網卡、不需要系統管理員權限，也不影響電腦上其他程式。
+- 手機端目前仍需要安裝 Tailscale App 並登入同一個帳號；手機版內建 Tailscale 會在下一步加入。
+- 自動巡檢新增：內建 Tailscale 連線元件有隨程式安裝、可以執行、能連到 Tailscale 取得登入網址，關閉後會結束；另外用 Tailscale 的測試伺服器實際驗證 Tally（TCP）與 SRT（UDP）都轉送得到。
+
 ## 2.0.0-m2.88（2026-12-09）
 - 程式碼簽章準備（Windows）：正在申請 SignPath Foundation 的開源專案免費簽章，核准後安裝檔與主程式會有數位簽章，防毒軟體與 Windows SmartScreen 比較不會誤判。程式的版本資訊現在跟安裝檔一致（簽章的要求），自動巡檢會檢查。
 - 新增隱私權政策：程式不收集任何使用資料；每一種連線（檢查更新、推流、網路影片、NDI、手機攝影機、外網連線）在什麼時候發生、怎麼關閉，都寫在儲存庫的 PRIVACY.md。
