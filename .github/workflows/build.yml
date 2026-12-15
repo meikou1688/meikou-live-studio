@@ -119,13 +119,13 @@ jobs:
         working-directory: meikou/tailnet
         run: |
           # 先跑端對端測試：tailnet 上的 TCP（Tally）與 UDP（SRT）都要轉到本機
-          go vet ./...
+          go vet -tags ts_omit_logtail ./...
           if ($LASTEXITCODE -ne 0) { throw 'go vet failed' }
-          go test -count=1 ./...
+          go test -count=1 -tags ts_omit_logtail ./...
           if ($LASTEXITCODE -ne 0) { throw 'tailnet tests failed' }
           $dest = Resolve-Path '../../obs-studio/build_x64/rundir/RelWithDebInfo/bin/64bit'
           $env:CGO_ENABLED = '0'
-          go build -trimpath -ldflags "-s -w -X main.version=$env:MEIKOU_VERSION" -o "$dest/meikou-tailnet.exe" .
+          go build -tags ts_omit_logtail -trimpath -ldflags "-s -w -X main.version=$env:MEIKOU_VERSION" -o "$dest/meikou-tailnet.exe" .
           if ($LASTEXITCODE -ne 0) { throw 'go build failed' }
           & "$dest/meikou-tailnet.exe" -version
 
@@ -400,10 +400,10 @@ jobs:
         working-directory: meikou/tailnet
         run: |
           # 先跑端對端測試：tailnet 上的 TCP（Tally）與 UDP（SRT）都要轉到本機
-          go vet ./...
-          go test -count=1 ./...
+          go vet -tags ts_omit_logtail ./...
+          go test -count=1 -tags ts_omit_logtail ./...
           mkdir -p "${RUNNER_TEMP}/tailnet"
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${MEIKOU_VERSION}" -o "${RUNNER_TEMP}/tailnet/meikou-tailnet" .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags ts_omit_logtail -trimpath -ldflags "-s -w -X main.version=${MEIKOU_VERSION}" -o "${RUNNER_TEMP}/tailnet/meikou-tailnet" .
           "${RUNNER_TEMP}/tailnet/meikou-tailnet" -version
 
       - name: Package (.pkg installer + zip)

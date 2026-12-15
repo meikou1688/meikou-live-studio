@@ -2,6 +2,9 @@
 
 創作者：Meikou。核心是 OBS 官方穩定版 33.0.3。
 
+## 下一版
+- 隱私（Windows 與 Mac）：內建 Tailscale 不再把除錯記錄上傳到 Tailscale 的記錄伺服器。2.0.0-m2.92 的內建 Tailscale 會上傳連線除錯記錄（不含畫面、聲音或串流金鑰），這一版起完全不上傳。
+
 ## 2.0.0-m2.92（2026-12-15）
 - 內建 Tailscale（Windows 與 Mac）：電腦不用再另外安裝 Tailscale。在「手機攝影機」視窗勾選「內建 Tailscale」，按「登入」用瀏覽器登入你的 Tailscale 帳號，導播機就會加入你的 tailnet；手機在外面用 4G／5G 也能連回來，QR Code 會自動帶入內建 Tailscale 的位址。也可以用登入金鑰登入，或填自架的 Headscale 伺服器，完全不經過 Tailscale 官方。只有導播機自己的連線走 Tailscale，不建虛擬網卡、不需要系統管理員權限，也不影響電腦上其他程式。
 - 手機端目前仍需要安裝 Tailscale App 並登入同一個帳號；手機版內建 Tailscale 會在下一步加入。
