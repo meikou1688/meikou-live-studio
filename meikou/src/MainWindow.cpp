@@ -1801,7 +1801,10 @@ void MainWindow::AddSourceOfType(const QString &kind)
 		openProps = false;
 	} else if (kind == QLatin1String("phone")) {
 		cancel();
-		const std::string uid = AddPhoneCamera();
+		// 已經有沒在用的手機攝影機（沒有手機連著）：先沿用號碼最小的那台，不要一直新增 CAM
+		std::string uid = FreePhoneCamera();
+		if (uid.empty())
+			uid = AddPhoneCamera();
 		if (!uid.empty())
 			ShowPhoneDialog(uid);
 		return;
@@ -1887,8 +1890,7 @@ void MainWindow::AddSourceOfType(const QString &kind)
 
 std::string MainWindow::AddPhoneCamera()
 {
-	const int n = (int)PhoneCams(engine_).size() + 1;
-	const std::string name = "手機 CAM " + std::to_string(n);
+	const std::string name = NextPhoneCamName(engine_);
 	obs_data_t *s = obs_data_create();
 	ApplyPhoneSettings(s, NextPhonePort(engine_), NewPhonePass());
 	Input *in = engine_.AddInput("ffmpeg_source", name, s);
@@ -1903,6 +1905,31 @@ std::string MainWindow::AddPhoneCamera()
 	UpdatePhoneButton();
 	phone_->RefreshRemotePorts(); // 外網連線開著時，新的埠也一起開
 	return in->uid;
+}
+
+std::string MainWindow::FreePhoneCamera()
+{
+	if (!phone_)
+		return std::string();
+	std::vector<PhoneCam> cams = PhoneCams(engine_);
+	std::sort(cams.begin(), cams.end(), [](const PhoneCam &a, const PhoneCam &b) { return a.port < b.port; });
+	for (const auto &cam : cams) {
+		if (!phone_->DeviceFor(cam.uid).isEmpty())
+			continue;
+		Input *in = engine_.FindInput(cam.uid);
+		if (!in)
+			continue;
+		// 沿用的攝影機不在目前場景裡，就放進來（和新增時一樣）
+		if (Input *scene = EnsureScene()) {
+			obs_scene_t *sc = obs_scene_from_source(scene->source);
+			if (sc && !obs_scene_find_source(sc, obs_source_get_name(in->source))) {
+				engine_.AddSourceToScene(scene, in);
+				SourcesChanged();
+			}
+		}
+		return cam.uid;
+	}
+	return std::string();
 }
 
 void MainWindow::ShowPhoneDialog(const std::string &focusUid)

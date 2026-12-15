@@ -88,6 +88,7 @@ private:
 	void SourcesChanged();
 	// 手機攝影機（Meikou Live Mobile）
 	std::string AddPhoneCamera();
+	std::string FreePhoneCamera(); // 沒有手機連著、號碼最小的手機攝影機；沒有就是空字串
 	void ShowPhoneDialog(const std::string &focusUid = std::string());
 	void UpdatePhoneButton();
 

@@ -36,6 +36,8 @@ struct Input;
 //                    手機 → {"t":"hello","v":1,"id":訊號源 uid,"key":加密密碼,"name":攝影機名稱,"device":手機型號}
 //                    導播 → {"t":"tally","state":"pgm"|"pvw"|"off","name":訊號源名稱}（狀態改變時）
 //                    導播 → {"t":"ping"}（每 5 秒）、{"t":"error","msg":…}
+//                    手機 → {"t":"list","v":1,"id":uid,"key":密碼}（掃 QR Code 後選鏡頭代號）
+//                    導播 → 和搜尋回覆一樣的 {"t":"studio",…,"cams":[…]}；id／密碼不對回 error
 //   QR Code：meikoulive://cam?v=1&h=IP1,IP2&p=SRT埠&c=47801&id=uid&k=密碼&n=名稱
 //   每個手機攝影機有自己的 SRT 加密密碼（AES-128），手機在外網連線時也安全。
 // ---------------------------------------------------------------------------
@@ -57,6 +59,8 @@ std::string NewPhonePass();
 // 舊版建立、還沒有加密密碼的手機攝影機補上密碼
 void EnsurePhonePasses(Engine &engine);
 std::vector<PhoneCam> PhoneCams(const Engine &engine);
+// 新手機攝影機的名稱：「手機 CAM n」，n 用最小的空號
+std::string NextPhoneCamName(const Engine &engine);
 int NextPhonePort(const Engine &engine);
 // 填好手機攝影機（SRT 監聽）的 ffmpeg_source 設定
 void ApplyPhoneSettings(obs_data_t *settings, int port, const std::string &pass);
@@ -110,6 +114,7 @@ private:
 		qint64 lastPing = 0;
 	};
 
+	QJsonObject StudioInfo(); // 導播機資訊與全部手機攝影機（搜尋回覆、list 回覆共用）
 	void OnDatagrams();
 	void OnNewConnection();
 	void OnReadyRead(QTcpSocket *sock);
