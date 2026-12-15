@@ -87,6 +87,22 @@ std::vector<PhoneCam> PhoneCams(const Engine &engine)
 	return cams;
 }
 
+std::string NextPhoneCamName(const Engine &engine)
+{
+	// 用最小、還沒被用掉的號碼：刪掉 CAM 1 之後，下一台就是 CAM 1，不會一直往上加
+	for (int n = 1;; n++) {
+		const std::string name = "手機 CAM " + std::to_string(n);
+		bool used = false;
+		for (const auto &in : engine.Inputs())
+			if (in->name == name) {
+				used = true;
+				break;
+			}
+		if (!used)
+			return name;
+	}
+}
+
 std::string NewPhonePass()
 {
 	// 20 個英數字（SRT 密碼要 10–79 個字元）
@@ -346,6 +362,30 @@ int PhoneLink::ConnectedCount() const
 	return n;
 }
 
+QJsonObject PhoneLink::StudioInfo()
+{
+	EnsurePhonePasses(engine_);
+	QJsonArray cams;
+	for (const auto &cam : PhoneCams(engine_)) {
+		QJsonObject o;
+		o["id"] = Q(cam.uid);
+		o["name"] = Q(cam.name);
+		o["port"] = cam.port;
+		o["key"] = Q(cam.pass); // 只回給區網搜尋，或已經有其中一台密碼（掃過 QR Code）的手機
+		o["busy"] = !DeviceFor(cam.uid).isEmpty();
+		cams.append(o);
+	}
+	QJsonObject reply;
+	reply["t"] = QStringLiteral("studio");
+	reply["v"] = 1;
+	reply["name"] = QHostInfo::localHostName();
+	reply["app"] = QStringLiteral("Meikou Live Studio");
+	reply["version"] = QStringLiteral(MEIKOU_VERSION);
+	reply["ctl"] = (int)kControlPort;
+	reply["cams"] = cams;
+	return reply;
+}
+
 void PhoneLink::OnDatagrams()
 {
 	while (udp_ && udp_->hasPendingDatagrams()) {
@@ -355,25 +395,7 @@ void PhoneLink::OnDatagrams()
 		const QJsonObject req = QJsonDocument::fromJson(dg.data()).object();
 		if (req.value(QStringLiteral("t")).toString() != QLatin1String("discover"))
 			continue;
-		EnsurePhonePasses(engine_);
-		QJsonArray cams;
-		for (const auto &cam : PhoneCams(engine_)) {
-			QJsonObject o;
-			o["id"] = Q(cam.uid);
-			o["name"] = Q(cam.name);
-			o["port"] = cam.port;
-			o["key"] = Q(cam.pass); // 只在區網回覆；外網要掃 QR Code
-			o["busy"] = !DeviceFor(cam.uid).isEmpty();
-			cams.append(o);
-		}
-		QJsonObject reply;
-		reply["t"] = QStringLiteral("studio");
-		reply["v"] = 1;
-		reply["name"] = QHostInfo::localHostName();
-		reply["app"] = QStringLiteral("Meikou Live Studio");
-		reply["version"] = QStringLiteral(MEIKOU_VERSION);
-		reply["ctl"] = (int)kControlPort;
-		reply["cams"] = cams;
+		const QJsonObject reply = StudioInfo();
 		udp_->writeDatagram(QJsonDocument(reply).toJson(QJsonDocument::Compact), dg.senderAddress(),
 				    (quint16)dg.senderPort());
 	}
@@ -419,9 +441,11 @@ void PhoneLink::OnReadyRead(QTcpSocket *sock)
 		if (line.isEmpty())
 			continue;
 		const QJsonObject msg = QJsonDocument::fromJson(line).object();
-		if (msg.value(QStringLiteral("t")).toString() != QLatin1String("hello"))
+		const QString type = msg.value(QStringLiteral("t")).toString();
+		if (type != QLatin1String("hello") && type != QLatin1String("list"))
 			continue;
 		const std::string uid = S(msg.value(QStringLiteral("id")).toString());
+		EnsurePhonePasses(engine_);
 		const auto cams = PhoneCams(engine_);
 		const auto it = std::find_if(cams.begin(), cams.end(), [&](const PhoneCam &cam) { return cam.uid == uid; });
 		if (it == cams.end()) {
@@ -436,6 +460,11 @@ void PhoneLink::OnReadyRead(QTcpSocket *sock)
 			err["t"] = QStringLiteral("error");
 			err["msg"] = QStringLiteral("密碼不符，請重新掃描導播機的 QR Code");
 			Send(sock, err);
+			continue;
+		}
+		if (type == QLatin1String("list")) {
+			// 掃 QR Code 的手機要選鏡頭代號：有其中一台的密碼，就回覆全部手機攝影機
+			Send(sock, StudioInfo());
 			continue;
 		}
 		c->uid = uid;

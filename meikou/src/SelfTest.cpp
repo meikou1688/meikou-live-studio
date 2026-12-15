@@ -2468,6 +2468,16 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			  phone && IsPhoneInput(phone) && PhonePort(phone) == port && pass.size() == 20,
 			  QStringLiteral("埠 %1").arg(port));
 
+		{
+			// 新的手機攝影機用最小的空號，不會因為刪過而一直往上加
+			const std::string next = NextPhoneCamName(engine);
+			rep.Check(QStringLiteral("新增手機攝影機用最小的空號"),
+				  phone && next != phone->name && next.rfind("手機 CAM ", 0) == 0 &&
+					  std::find_if(engine.Inputs().begin(), engine.Inputs().end(),
+						       [&](const auto &in) { return in->name == next; }) == engine.Inputs().end(),
+				  QString::fromUtf8(next.c_str()));
+		}
+
 		PhoneLink link(engine);
 		QString linkErr;
 		rep.Check(QStringLiteral("啟動區網搜尋與 Tally 服務"), link.Start(linkErr), linkErr);
@@ -2541,6 +2551,40 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 					  m.value(QStringLiteral("t")).toString() == QLatin1String("error") && link.ConnectedCount() == 0,
 					  QString::fromUtf8(badBuf.trimmed()));
 				bad.abort();
+			}
+			// 掃 QR Code 的手機要選鏡頭代號：用密碼查詢全部手機攝影機
+			{
+				auto askList = [&](const QString &key) {
+					QTcpSocket ls;
+					ls.connectToHost(QHostAddress::LocalHost, PhoneLink::kControlPort);
+					QByteArray lsBuf;
+					if (waitFor([&] { return ls.state() == QAbstractSocket::ConnectedState; }, 3000)) {
+						QJsonObject q;
+						q["t"] = QStringLiteral("list");
+						q["v"] = 1;
+						q["id"] = QString::fromUtf8(phone->uid.c_str());
+						q["key"] = key;
+						ls.write(QJsonDocument(q).toJson(QJsonDocument::Compact) + "\n");
+						waitFor([&] { lsBuf.append(ls.readAll()); return lsBuf.contains("\n"); }, 3000);
+					}
+					ls.abort();
+					return QJsonDocument::fromJson(lsBuf.left(lsBuf.indexOf('\n'))).object();
+				};
+				const QJsonObject ok = askList(QString::fromUtf8(pass.c_str()));
+				bool found = false;
+				for (const auto &v : ok.value(QStringLiteral("cams")).toArray()) {
+					const QJsonObject o = v.toObject();
+					found = found || (o.value(QStringLiteral("id")).toString() == QString::fromUtf8(phone->uid.c_str()) &&
+							  o.value(QStringLiteral("port")).toInt() == port && !o.value(QStringLiteral("busy")).toBool());
+				}
+				rep.Check(QStringLiteral("選鏡頭代號：有密碼的手機可以查到全部手機攝影機"),
+					  ok.value(QStringLiteral("t")).toString() == QLatin1String("studio") && found,
+					  QString::fromUtf8(QJsonDocument(ok).toJson(QJsonDocument::Compact)).left(300));
+				const QJsonObject no = askList(QStringLiteral("wrong-password"));
+				rep.Check(QStringLiteral("選鏡頭代號：密碼錯誤查不到"),
+					  no.value(QStringLiteral("t")).toString() == QLatin1String("error") &&
+						  !no.contains(QStringLiteral("cams")) && link.ConnectedCount() == 0,
+					  QString::fromUtf8(QJsonDocument(no).toJson(QJsonDocument::Compact)));
 			}
 			QJsonObject hello;
 			hello["t"] = QStringLiteral("hello");
