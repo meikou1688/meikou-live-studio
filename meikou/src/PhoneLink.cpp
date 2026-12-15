@@ -1,6 +1,7 @@
 #include "PhoneLink.hpp"
 #include "Engine.hpp"
 #include "RemoteAccess.hpp"
+#include "Tailnet.hpp"
 
 #include <QHostAddress>
 #include <QHostInfo>
@@ -194,6 +195,7 @@ PhoneLink::PhoneLink(Engine &engine, QObject *parent) : QObject(parent), engine_
 {
 	clock_.start();
 	remote_ = new RemoteAccess(this);
+	tailnet_ = new Tailnet(this); // 上次有開就自動連線；埠在 RefreshRemotePorts 設定
 }
 
 void PhoneLink::SetRemoteEnabled(bool on)
@@ -208,6 +210,11 @@ void PhoneLink::SetRemoteEnabled(bool on)
 
 void PhoneLink::RefreshRemotePorts()
 {
+	// 內建 Tailscale：一律轉送 Tally 與每個手機攝影機的 SRT 埠（只在 tailnet 內，不對外開放）
+	std::vector<int> udp;
+	for (const auto &cam : PhoneCams(engine_))
+		udp.push_back(cam.port);
+	tailnet_->SetPorts({kControlPort}, udp);
 	if (remote_->Enabled())
 		SetRemoteEnabled(true);
 }
@@ -299,8 +306,10 @@ QStringList PhoneLink::QrHosts() const
 		if (RemoteAccess::IsPrivate(a) && hosts.size() < 2)
 			hosts << h;
 	}
+	if (tailnet_ && !tailnet_->Ip().isEmpty())
+		hosts << tailnet_->Ip(); // 內建 Tailscale
 	for (const QString &h : RemoteAccess::TailscaleAddresses().mid(0, 1))
-		hosts << h;
+		hosts << h; // 這台電腦另外裝的 Tailscale
 	if (remote_ && remote_->GetState() == RemoteAccess::State::Ready && !remote_->ExternalIp().isEmpty())
 		hosts << remote_->ExternalIp();
 	if (hosts.isEmpty())

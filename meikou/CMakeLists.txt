@@ -54,6 +54,8 @@ target_sources(
     src/PhoneDialog.hpp
     src/RemoteAccess.cpp
     src/RemoteAccess.hpp
+    src/Tailnet.cpp
+    src/Tailnet.hpp
     src/AudioEffects.cpp
     src/AudioEffects.hpp
     src/Projector.cpp

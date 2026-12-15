@@ -74,6 +74,7 @@ FunctionEnd
 
 Section "Install"
   nsExec::Exec 'taskkill /IM "${APPEXE}" /F'
+  nsExec::Exec 'taskkill /IM "meikou-tailnet.exe" /F' ; 內建 Tailscale 連線元件
   Sleep 500
   StrCpy $R9 "$INSTDIR\core\win-dshow\data\obs-virtualcam-module64.dll"
   Call MoveAsideIfInUse
@@ -117,6 +118,7 @@ SectionEnd
 
 Section "Uninstall"
   nsExec::Exec 'taskkill /IM "${APPEXE}" /F'
+  nsExec::Exec 'taskkill /IM "meikou-tailnet.exe" /F'
   Sleep 500
   ; 有註冊內建虛擬攝影機（Meikou Virtual Camera）就先移除註冊（會請求系統管理員允許）
   SetRegView 64

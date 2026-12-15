@@ -65,6 +65,7 @@ Tally TallyOf(Engine &engine, const std::string &uid);
 const char *TallyCode(Tally t);
 
 class RemoteAccess;
+class Tailnet;
 
 class PhoneLink : public QObject {
 	Q_OBJECT
@@ -91,6 +92,8 @@ public:
 	RemoteAccess *Remote() const { return remote_; }
 	void SetRemoteEnabled(bool on);
 	void RefreshRemotePorts();
+	// 內建 Tailscale（不用另外安裝）
+	Tailnet *Tail() const { return tailnet_; }
 	QString DeviceFor(const std::string &uid) const; // 沒連線時是空字串
 	int ConnectedCount() const;
 
@@ -117,6 +120,7 @@ private:
 
 	Engine &engine_;
 	RemoteAccess *remote_ = nullptr;
+	Tailnet *tailnet_ = nullptr;
 	QUdpSocket *udp_ = nullptr;
 	QTcpServer *tcp_ = nullptr;
 	QTimer *timer_ = nullptr;

@@ -25,6 +25,7 @@
 #include "Platform.hpp"
 #include "PhoneDialog.hpp"
 #include "PhoneLink.hpp"
+#include "Tailnet.hpp"
 #include "RemoteAccess.hpp"
 
 #include <QApplication>
@@ -48,6 +49,7 @@
 #include <QMenu>
 #include <QNetworkDatagram>
 #include <QProcess>
+#include <QUrl>
 #include <QSettings>
 #include <QShortcut>
 #include <QSplitter>
@@ -2601,6 +2603,35 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			rep.Check(QStringLiteral("外網連線：QR Code 依網路狀態帶入位址"), !link.QrHosts().isEmpty(),
 				  link.QrHosts().join(u','));
 			ra->SetEnabled(false, {});
+		}
+
+		// 內建 Tailscale：連線元件要隨程式安裝、能執行，而且能連到 Tailscale 拿到登入網址
+		{
+			QProcess ver;
+			ver.start(Tailnet::HelperPath(), {QStringLiteral("-version")});
+			const bool ran = ver.waitForFinished(15000) && ver.exitStatus() == QProcess::NormalExit &&
+					 ver.exitCode() == 0;
+			const QString out = QString::fromUtf8(ver.readAllStandardOutput()).trimmed();
+			rep.Check(QStringLiteral("內建 Tailscale：連線元件已安裝、可以執行"),
+				  ran && out.startsWith(QLatin1String("meikou-tailnet")),
+				  out.isEmpty() ? Tailnet::HelperPath() : out);
+
+			Tailnet *tn = link.Tail();
+			link.RefreshRemotePorts();
+			tn->SetEnabled(true);
+			const bool reached = waitFor(
+				[&] {
+					return tn->GetState() == Tailnet::State::Running ||
+					       (tn->GetState() == Tailnet::State::NeedsLogin && !tn->AuthUrl().isEmpty());
+				},
+				45000);
+			// 這一項要連到 Tailscale 官方伺服器；對方暫時連不上時只警告，不擋發布
+			rep.Check(QStringLiteral("內建 Tailscale：連上 Tailscale 並取得登入網址"), reached,
+				  reached && !tn->AuthUrl().isEmpty() ? QUrl(tn->AuthUrl()).host() : tn->StatusText(), true);
+			tn->SetEnabled(false);
+			rep.Check(QStringLiteral("內建 Tailscale：關閉後連線元件會結束"),
+				  tn->GetState() == Tailnet::State::Off, tn->StatusText());
+			QSettings().remove(QStringLiteral("tailnet"));
 		}
 		link.Stop();
 		if (phone) {

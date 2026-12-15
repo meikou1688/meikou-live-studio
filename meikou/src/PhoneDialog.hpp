@@ -9,6 +9,7 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QPushButton;
 class QTimer;
 
 namespace meikou {
@@ -44,6 +45,12 @@ private:
 	QLabel *error_ = nullptr;
 	QCheckBox *remoteBox_ = nullptr;
 	QLabel *remoteStatus_ = nullptr;
+	QCheckBox *tailBox_ = nullptr;
+	QLabel *tailStatus_ = nullptr;
+	QPushButton *tailLogin_ = nullptr;
+	QPushButton *tailKey_ = nullptr;
+	QPushButton *tailServer_ = nullptr;
+	QPushButton *tailLogout_ = nullptr;
 	QTimer *timer_ = nullptr;
 };
 
