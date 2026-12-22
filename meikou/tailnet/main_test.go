@@ -187,12 +187,18 @@ func TestForwardTCPAndUDP(t *testing.T) {
 	}
 	t.Log("UDP 轉送 OK")
 
-	// SRT 送關鍵畫格時一次上百個封包：轉送不能掉（掉了電腦上的畫面會變雪花）
+	// SRT 送關鍵畫格時一次上百個封包：轉送不能掉（掉了電腦上的畫面會變雪花）。
+	// 封包從網路進來時會被網路速度排開，所以每 1 毫秒送 5 個（約 50 Mbps，比 5G 上傳還快、
+	// 比手機畫面的 4.5 Mbps 高十倍）。不排開的話，測試的兩個 Tailscale 節點在同一台
+	// macOS 測試機用本機迴路互傳，Tailscale 自己的 socket 會先掉封包，量不到我們的轉送。
 	pkt := make([]byte, 1332)
 	const bursts, per = 10, 300
 	for i := 0; i < bursts; i++ {
 		for j := 0; j < per; j++ {
 			_, _ = u.Write(pkt)
+			if j%5 == 4 {
+				time.Sleep(time.Millisecond)
+			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
