@@ -2,6 +2,7 @@
 
 #include "AudioEffects.hpp"
 #include "Engine.hpp"
+#include "MixButton.hpp"
 
 #include <QComboBox>
 #include <QDialog>
@@ -293,20 +294,16 @@ MixerStrip::MixerStrip(obs_source_t *source, const QString &name, bool followsVi
 	db->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
 	auto mkBtn = [](const QString &text, const QString &tip) {
-		auto *b = new QPushButton(text);
+		auto *b = new MixButton(text);
 		b->setCheckable(true);
 		b->setToolTip(tip);
-		b->setFixedWidth(48);
-		b->setObjectName(QStringLiteral("mixBtn"));
 		return b;
 	};
 	auto *mute = mkBtn(QStringLiteral("靜音"), QStringLiteral("不送出聲音（推流、錄影都聽不到）"));
 	auto *mon = mkBtn(QStringLiteral("監聽"), QStringLiteral("用這台電腦的耳機聽這一軌"));
 	auto *off = mkBtn(QStringLiteral("關閉"), QStringLiteral("完全停用這一軌"));
-	fxBtn_ = new QPushButton(QStringLiteral("效果"));
-	fxBtn_->setObjectName(QStringLiteral("mixBtn"));
-	fxBtn_->setFixedWidth(48);
-	fxBtn_->setToolTip(QStringLiteral("降噪、噪音門、增益、壓縮器、限制器、聲音延遲"));
+	fxBtn_ = new MixButton(QStringLiteral("效果"));
+	fxBtn_->setToolTip(QStringLiteral("降噪、噪音門、增益、壓縮器、限制器、聲音延遲（有開任何一項就亮紅燈）"));
 	connect(fxBtn_, &QPushButton::clicked, this, [this, name] {
 		auto *dlg = new AudioEffectsDialog(source_, name, window());
 		connect(dlg, &AudioEffectsDialog::Changed, this, [this] {
@@ -365,9 +362,7 @@ MixerStrip::MixerStrip(obs_source_t *source, const QString &name, bool followsVi
 
 void MixerStrip::UpdateFxButton()
 {
-	const bool on = fx::AnyAudioActive(source_);
-	fxBtn_->setText(on ? QStringLiteral("效果●") : QStringLiteral("效果"));
-	fxBtn_->setStyleSheet(on ? QStringLiteral("color:#00E5C0;") : QString());
+	fxBtn_->setLit(fx::AnyAudioActive(source_));
 }
 
 MixerStrip::~MixerStrip()
