@@ -91,7 +91,7 @@ func TestForwardTCPAndUDP(t *testing.T) {
 	}
 	defer ul.Close()
 	// 和 Studio 的 SRT（libsrt）一樣用大的接收緩衝
-	_ = ul.(*net.UDPConn).SetReadBuffer(8 << 20)
+	bigBuffers(ul.(*net.UDPConn))
 	var bigGot atomic.Int64
 	go func() {
 		b := make([]byte, 2048)
