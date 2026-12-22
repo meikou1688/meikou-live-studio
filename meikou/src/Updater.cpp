@@ -1,6 +1,7 @@
 #include "Updater.hpp"
 
 #include "Log.hpp"
+#include "Tailnet.hpp"
 
 #include <QApplication>
 #include <QCryptographicHash>
@@ -29,6 +30,7 @@
 #include <obs.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace meikou {
 
@@ -346,6 +348,14 @@ QString ExportProblemReport(const QString &configDir, QString &error, const QStr
 		if (QFile::copy(fi.absoluteFilePath(), QDir(dir).filePath(fi.fileName())))
 			copied++;
 	}
+	// 手機攝影機（內建 Tailscale）的 SRT 連線紀錄：每秒收到多少封包、缺多少、補回多少、直連或中繼
+	int phoneLogs = 0;
+	for (const auto &[src, name] : {std::pair{QStringLiteral("phone-srt.log"), QStringLiteral("手機 SRT 連線紀錄.txt")},
+					 std::pair{QStringLiteral("phone-srt.log.1"), QStringLiteral("手機 SRT 連線紀錄（較早）.txt")}}) {
+		const QString from = QDir(Tailnet::StateDir()).filePath(src);
+		if (QFile::exists(from) && QFile::copy(from, QDir(dir).filePath(name)))
+			phoneLogs++;
+	}
 	QFile info(QDir(dir).filePath(QStringLiteral("系統資訊.txt")));
 	if (info.open(QIODevice::WriteOnly | QIODevice::Text)) {
 		QString t;
@@ -355,11 +365,11 @@ QString ExportProblemReport(const QString &configDir, QString &error, const QStr
 		t += QStringLiteral("CPU 架構 %1\n").arg(QSysInfo::currentCpuArchitecture());
 		t += QStringLiteral("Qt %1\n").arg(QString::fromLatin1(qVersion()));
 		t += QStringLiteral("匯出時間 %1\n").arg(QDateTime::currentDateTime().toString(Qt::ISODate));
-		t += QStringLiteral("附上的紀錄檔 %1 份\n\n").arg(copied);
+		t += QStringLiteral("附上的紀錄檔 %1 份、手機連線紀錄 %2 份\n\n").arg(copied).arg(phoneLogs);
 		t += QStringLiteral("請描述發生了什麼事（例如：直播約 40 分鐘時切換場景後畫面卡住）：\n\n");
 		info.write(t.toUtf8());
 	}
-	blog(LOG_INFO, "Problem report exported (%d log files)", copied);
+	blog(LOG_INFO, "Problem report exported (%d log files, %d phone logs)", copied, phoneLogs);
 	return dir;
 }
 

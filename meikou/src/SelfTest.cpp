@@ -26,6 +26,7 @@
 #include "PhoneDialog.hpp"
 #include "PhoneLink.hpp"
 #include "Tailnet.hpp"
+#include "FfmpegLog.hpp"
 #include "RemoteAccess.hpp"
 
 #include <QApplication>
@@ -1704,12 +1705,27 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		rep.Check(QStringLiteral("更新歷程有這一版的說明"), log.contains(QStringLiteral("## ") + QString::fromUtf8(MEIKOU_VERSION)),
 			  QString::fromUtf8(MEIKOU_VERSION), true);
 
+		// 手機 SRT 連線紀錄（內建 Tailscale 元件寫的）也要附進報告；測試機上沒有就先放一份假的
+		QDir().mkpath(Tailnet::StateDir());
+		const QString phoneLog = QDir(Tailnet::StateDir()).filePath(QStringLiteral("phone-srt.log"));
+		const bool fakePhoneLog = !QFile::exists(phoneLog);
+		if (fakePhoneLog) {
+			QFile f(phoneLog);
+			if (f.open(QIODevice::WriteOnly))
+				f.write("2026-12-22 12:00:00 [self-test] 開始收到手機的 SRT\n");
+		}
 		QString rerr;
 		const QString reportDir = ExportProblemReport(configDir, rerr, QDir(configDir).filePath(QStringLiteral("reports")));
 		const QStringList reportFiles = QDir(reportDir).entryList(QDir::Files);
+		if (fakePhoneLog)
+			QFile::remove(phoneLog);
 		rep.Check(QStringLiteral("匯出問題報告（紀錄檔＋系統資訊）"),
 			  !reportDir.isEmpty() && reportFiles.contains(QStringLiteral("系統資訊.txt")) && reportFiles.size() >= 2,
 			  reportFiles.join(u'、'));
+		rep.Check(QStringLiteral("問題報告附上手機 SRT 連線紀錄"),
+			  reportFiles.contains(QStringLiteral("手機 SRT 連線紀錄.txt")), reportFiles.join(u'、'));
+		rep.Check(QStringLiteral("FFmpeg 的解碼／網路錯誤會寫進紀錄"), FfmpegLogCaptureWorks(),
+			  QStringLiteral("已收到 %1 行").arg(FfmpegLogLines()));
 
 		// 連到正式的 GitHub Releases：找版本、下載這個平台的安裝檔、核對雜湊（不執行安裝）
 		QByteArray json;
