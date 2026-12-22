@@ -2383,6 +2383,29 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			QPushButton *monBtn = findBtn(QStringLiteral("監聽"));
 			QPushButton *offBtn = findBtn(QStringLiteral("關閉"));
 			if (desk && muteBtn && monBtn && offBtn) {
+				// 運作燈：直接量按鈕畫面上有沒有亮紅色的像素
+				auto redLamp = [](QPushButton *b) {
+					const QImage im = b->grab().toImage();
+					int red = 0;
+					for (int y = 3; y < im.height() - 3; y++)
+						for (int x = 3; x < im.width() - 3; x++) {
+							const QColor c = im.pixelColor(x, y);
+							if (c.red() > 220 && c.green() < 90 && c.blue() < 110)
+								red++;
+						}
+					return red >= 20;
+				};
+				QStringList lampBad;
+				for (QPushButton *b : {muteBtn, monBtn, offBtn}) {
+					const bool before = redLamp(b);
+					b->click();
+					const bool on = redLamp(b);
+					b->click();
+					if (before || !on || redLamp(b))
+						lampBad << b->text();
+				}
+				rep.Check(QStringLiteral("混音台按鈕運作燈：按下亮紅燈、再按熄滅"), lampBad.isEmpty(),
+					  lampBad.join(u'、'));
 				muteBtn->click();
 				const bool m1 = obs_source_muted(desk->source);
 				muteBtn->click();
@@ -2400,8 +2423,9 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				// 「效果」視窗：開限制器、設聲音延遲 120 ms（留著給「專案重新開啟」檢查）
 				QPushButton *fxBtn = nullptr;
 				for (QPushButton *b : strip->findChildren<QPushButton *>())
-					if (b->text().startsWith(QStringLiteral("效果")))
+					if (b->text() == QStringLiteral("效果"))
 						fxBtn = b;
+				const bool fxLampBefore = fxBtn && redLamp(fxBtn);
 				QDialog *fxDlg = nullptr;
 				if (fxBtn) {
 					fxBtn->click();
@@ -2419,7 +2443,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 					rep.Check(QStringLiteral("「效果」視窗：勾選限制器立刻生效"),
 						  fx::Enabled(desk->source, fx::Audio::Limiter));
 					rep.Check(QStringLiteral("「效果」視窗：聲音延遲立刻生效"), fx::SyncOffsetMs(desk->source) == 120);
-					rep.Check(QStringLiteral("有效果時混音台按鈕會亮"), fxBtn->text() == QStringLiteral("效果●"));
+					rep.Check(QStringLiteral("有效果時混音台「效果」按鈕亮紅燈"), !fxLampBefore && redLamp(fxBtn));
+					muteBtn->click();
+					strip->grab().toImage().save(QDir(shotsDir).filePath(QStringLiteral("mixer-lights.png")));
+					muteBtn->click();
 					fxDlg->close();
 					pump(200);
 				} else {

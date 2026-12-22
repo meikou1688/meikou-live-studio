@@ -346,6 +346,21 @@ func closeWrite(c net.Conn) {
 
 const udpIdle = 60 * time.Second
 
+// bigBuffers：UDP 讀寫緩衝盡量加大。macOS 超過系統上限（約 6 MB）會整個設定失敗、
+// 停在預設的小緩衝，所以從大到小試到成功為止。
+func bigBuffers(c *net.UDPConn) {
+	for _, n := range []int{8 << 20, 4 << 20, 2 << 20, 1 << 20} {
+		if c.SetReadBuffer(n) == nil {
+			break
+		}
+	}
+	for _, n := range []int{8 << 20, 4 << 20, 2 << 20, 1 << 20} {
+		if c.SetWriteBuffer(n) == nil {
+			break
+		}
+	}
+}
+
 // serveUDP：每個遠端位址（手機）各開一個本機 UDP 連線，回程封包原路送回。
 // SRT 是 UDP，手機攝影機的影音走這裡。
 func serveUDP(pc net.PacketConn, port int) {
@@ -374,6 +389,8 @@ func serveUDP(pc net.PacketConn, port int) {
 				mu.Unlock()
 				continue
 			}
+			// 手機送關鍵畫格時一次上百個封包：緩衝加大，回程（SRT 確認封包）也不會被丟
+			bigBuffers(s)
 			sessions[key] = s
 			go func(s *net.UDPConn, from net.Addr, key string) {
 				rb := make([]byte, 64*1024)
