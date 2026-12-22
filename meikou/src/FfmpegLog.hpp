@@ -7,6 +7,8 @@ namespace meikou {
 
 // 安裝；找不到 avutil 時回傳 false（不影響其他功能）
 bool InstallFfmpegLogCapture();
+// OBS 開始 SRT／MPEG-TS 推流時會換成它自己的記錄函式（只記除錯層級），主視窗每秒呼叫一次掛回來
+void KeepFfmpegLogCapture();
 // 巡檢用：透過 FFmpeg 的 av_log 送一行錯誤，確認有被收進紀錄
 bool FfmpegLogCaptureWorks();
 // 目前為止收到的 FFmpeg 警告／錯誤行數

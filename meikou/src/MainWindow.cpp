@@ -19,6 +19,7 @@
 #include "PhoneLink.hpp"
 #include "Platform.hpp"
 #include "PropertiesDialog.hpp"
+#include "FfmpegLog.hpp"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -2457,6 +2458,7 @@ void MainWindow::ApplyFps()
 
 void MainWindow::UpdateStats()
 {
+	KeepFfmpegLogCapture();
 	engine_.Tick();
 	RefreshMediaLabels();
 	const Stats s = engine_.QueryStats();

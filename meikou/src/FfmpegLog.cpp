@@ -34,6 +34,7 @@ using AvLogSetCallback = void (*)(AvLogCallback);
 using AvLog = void (*)(void *, int, const char *, ...);
 
 AvLog g_avLog = nullptr;
+AvLogSetCallback g_set = nullptr;
 std::atomic<long long> g_lines{0};
 std::mutex g_mutex;
 std::chrono::steady_clock::time_point g_windowStart;
@@ -122,15 +123,24 @@ bool InstallFfmpegLogCapture()
 		return false;
 	}
 	g_windowStart = std::chrono::steady_clock::now();
+	g_set = set;
 	set(Callback);
 	blog(LOG_INFO, "[ffmpeg] 解碼與網路串流的警告／錯誤會寫進紀錄");
 	return true;
+}
+
+void KeepFfmpegLogCapture()
+{
+	if (g_set)
+		g_set(Callback);
 }
 
 bool FfmpegLogCaptureWorks()
 {
 	if (!g_avLog)
 		return false;
+	// 巡檢前面推過 SRT：OBS 的 MPEG-TS 輸出會換成它自己的記錄函式，這裡和正式使用一樣重新掛回來再測
+	KeepFfmpegLogCapture();
 	const long long before = g_lines.load();
 	g_avLog(nullptr, kAvLogError, "Meikou self-test %d\n", 42);
 	return g_lines.load() > before;
