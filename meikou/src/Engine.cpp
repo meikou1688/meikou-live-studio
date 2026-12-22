@@ -1,6 +1,7 @@
 #include "Engine.hpp"
 
 #include "AudioEffects.hpp"
+#include "FfmpegLog.hpp"
 #include "VideoEffects.hpp"
 #include "VirtualCam.hpp"
 #include "GraphicSource.hpp"
@@ -261,6 +262,7 @@ bool Engine::Startup(const std::string &configDir, int fpsNum, int fpsDen, std::
 		blog(LOG_WARNING, "Some core modules failed to load");
 	obs_log_loaded_modules();
 	obs_post_load_modules();
+	InstallFfmpegLogCapture(); // 解碼錯誤（手機畫面花掉）寫進紀錄
 
 	obs_set_audio_monitoring_device("Default", "default");
 

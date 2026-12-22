@@ -108,6 +108,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	srtLog = openSRTLog(*dir)
 	fw := newForwarder(srv)
 	go watch(ctx, srv, fw)
 
@@ -136,6 +137,7 @@ func main() {
 	}
 done:
 	fw.Close()
+	srtLog.Close()
 	cancel()
 	_ = srv.Close()
 }
@@ -310,8 +312,37 @@ func (f *forwarder) apply() {
 			continue
 		}
 		f.open[k] = pc
-		go serveUDP(pc, p)
+		go serveUDP(pc, p, f.peerPath)
 	}
+}
+
+// peerPath：手機（tailnet 位址 ip）目前是直連還是經 DERP 中繼
+func (f *forwarder) peerPath(ip string) string {
+	lc, err := f.srv.LocalClient()
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	st, err := lc.Status(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, p := range st.Peer {
+		for _, a := range p.TailscaleIPs {
+			if a.String() != ip {
+				continue
+			}
+			if p.CurAddr != "" {
+				return "直連"
+			}
+			if p.Relay != "" {
+				return "經中繼 " + p.Relay
+			}
+			return ""
+		}
+	}
+	return ""
 }
 
 func local(p int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(p)) }
@@ -363,9 +394,10 @@ func bigBuffers(c *net.UDPConn) {
 
 // serveUDP：每個遠端位址（手機）各開一個本機 UDP 連線，回程封包原路送回。
 // SRT 是 UDP，手機攝影機的影音走這裡。
-func serveUDP(pc net.PacketConn, port int) {
+func serveUDP(pc net.PacketConn, port int, path func(ip string) string) {
 	var mu sync.Mutex
 	sessions := map[string]*net.UDPConn{}
+	trackers := map[string]*srtTracker{}
 	defer func() {
 		mu.Lock()
 		for _, s := range sessions {
@@ -392,7 +424,18 @@ func serveUDP(pc net.PacketConn, port int) {
 			// 手機送關鍵畫格時一次上百個封包：緩衝加大，回程（SRT 確認封包）也不會被丟
 			bigBuffers(s)
 			sessions[key] = s
-			go func(s *net.UDPConn, from net.Addr, key string) {
+			ip := key
+			if ap, err := netip.ParseAddrPort(key); err == nil {
+				ip = ap.Addr().String()
+			}
+			tr := newSRTTracker(fmt.Sprintf("[埠 %d %s]", port, ip), srtLog.Printf, func() string {
+				if path == nil {
+					return ""
+				}
+				return path(ip)
+			})
+			trackers[key] = tr
+			go func(s *net.UDPConn, from net.Addr, key string, tr *srtTracker) {
 				rb := make([]byte, 64*1024)
 				for {
 					_ = s.SetReadDeadline(time.Now().Add(udpIdle))
@@ -400,6 +443,7 @@ func serveUDP(pc net.PacketConn, port int) {
 					if err != nil {
 						break // 60 秒沒有回程封包，或連線已關閉
 					}
+					tr.Out(rb[:m])
 					if _, err := pc.WriteTo(rb[:m], from); err != nil {
 						break
 					}
@@ -407,12 +451,16 @@ func serveUDP(pc net.PacketConn, port int) {
 				mu.Lock()
 				if sessions[key] == s {
 					delete(sessions, key)
+					delete(trackers, key)
 				}
 				mu.Unlock()
+				tr.Close()
 				_ = s.Close()
-			}(s, from, key)
+			}(s, from, key, tr)
 		}
+		tr := trackers[key]
 		mu.Unlock()
+		tr.In(buf[:n])
 		_, _ = s.Write(buf[:n])
 	}
 }

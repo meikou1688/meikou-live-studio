@@ -22,6 +22,8 @@ target_sources(
     src/main.cpp
     src/Log.cpp
     src/Log.hpp
+    src/FfmpegLog.cpp
+    src/FfmpegLog.hpp
     src/Platform.hpp
     src/Engine.cpp
     src/Engine.hpp
