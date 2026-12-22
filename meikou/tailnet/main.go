@@ -137,6 +137,7 @@ func main() {
 	}
 done:
 	fw.Close()
+	srtLog.Close()
 	cancel()
 	_ = srv.Close()
 }

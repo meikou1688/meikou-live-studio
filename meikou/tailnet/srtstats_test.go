@@ -100,6 +100,7 @@ func TestSRTTrackerCountsLossAndRecovery(t *testing.T) {
 
 func TestSRTLogRotates(t *testing.T) {
 	l := openSRTLog(t.TempDir())
+	defer l.Close() // Windows：開著的檔案刪不掉
 	big := strings.Repeat("x", 1<<20)
 	for i := 0; i < 6; i++ {
 		l.Printf("%s", big)

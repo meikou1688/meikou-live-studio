@@ -74,6 +74,19 @@ func (l *srtLogger) Printf(format string, a ...any) {
 	l.size += int64(n)
 }
 
+// Close：關掉紀錄檔（Windows 開著的檔案不能刪）
+func (l *srtLogger) Close() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.w != nil {
+		_ = l.w.Close()
+		l.w = nil
+	}
+}
+
 // srtTracker：一支手機（一個 UDP 來源）一個
 type srtTracker struct {
 	mu      sync.Mutex
