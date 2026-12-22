@@ -1492,7 +1492,7 @@ void MainWindow::RebuildRows()
 					     [this](obs_source_t *s) { MediaTogglePlay(this, s); });
 			pp->setProperty("media", Q(uid));
 			pp->setObjectName(QStringLiteral("mediaPlay"));
-			mk(QStringLiteral("stop"), QStringLiteral("停止"), [](obs_source_t *s) { obs_source_media_stop(s); });
+			mk(QStringLiteral("stop"), QStringLiteral("停止"), [](obs_source_t *s) { MediaStop(s); });
 			mk(QStringLiteral("restart"), QStringLiteral("從頭重播"), [this](obs_source_t *s) { MediaPlayFromStart(this, s); });
 			auto *time = new QLabel;
 			time->setObjectName(QStringLiteral("mediaTime"));
