@@ -374,6 +374,9 @@ func serveUDP(pc net.PacketConn, port int) {
 				mu.Unlock()
 				continue
 			}
+			// 手機送關鍵畫格時一次上百個封包：緩衝加大，回程（SRT 確認封包）也不會被丟
+			_ = s.SetReadBuffer(4 << 20)
+			_ = s.SetWriteBuffer(4 << 20)
 			sessions[key] = s
 			go func(s *net.UDPConn, from net.Addr, key string) {
 				rb := make([]byte, 64*1024)
