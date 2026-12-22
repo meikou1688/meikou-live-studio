@@ -12,7 +12,6 @@
 class QComboBox;
 class QDoubleSpinBox;
 class QGroupBox;
-class QPushButton;
 class QSpinBox;
 class QVBoxLayout;
 class QTimer;
@@ -20,6 +19,7 @@ class QTimer;
 namespace meikou {
 
 class Engine;
+class MixButton;
 
 // 一條音量表（左右聲道），數值由 libobs 的音訊執行緒寫入，畫面計時器讀取。
 class LevelMeter : public QWidget {
@@ -83,7 +83,7 @@ private:
 	obs_volmeter_t *meter_ = nullptr;
 	obs_fader_t *fader_ = nullptr;
 	LevelMeter *levelWidget_ = nullptr;
-	QPushButton *fxBtn_ = nullptr;
+	MixButton *fxBtn_ = nullptr;
 	std::atomic<float> peakL_{-60.0f}, peakR_{-60.0f};
 	float holdL_ = -60.0f, holdR_ = -60.0f;
 };
