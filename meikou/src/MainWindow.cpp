@@ -218,6 +218,15 @@ void Repolish(QWidget *w)
 	w->update();
 }
 
+// 狀態真的變了才重新套樣式（每秒都會呼叫，不要每次重畫）
+void SetState(QWidget *w, const QString &state)
+{
+	if (w->property("state").toString() == state)
+		return;
+	w->setProperty("state", state);
+	Repolish(w);
+}
+
 // 正在輸入文字或數字時，快捷鍵不要搶走按鍵（例如在金鑰欄按 Enter 不該切換畫面）
 bool TypingFocus()
 {
@@ -2474,7 +2483,7 @@ void MainWindow::UpdateStats()
 			reconnecting = reconnecting || t.reconnecting;
 		}
 		liveLabel_->setText(QStringLiteral("● LIVE %1").arg(FmtTime(s.streamStartNs)));
-		liveLabel_->setProperty("state", reconnecting ? QStringLiteral("warn") : QStringLiteral("live"));
+		SetState(liveLabel_, reconnecting ? QStringLiteral("warn") : QStringLiteral("live"));
 		if (!stoppingStream_)
 			outputStatus_->setText(QStringLiteral("推流中 · 合計 %1 kbps · 網路掉格 %2%3")
 						       .arg(kbps, 0, 'f', 0)
@@ -2482,29 +2491,26 @@ void MainWindow::UpdateStats()
 						       .arg(reconnecting ? QStringLiteral(" · 有目標正在自動重連")
 									 : QString()));
 		streamButton_->setText(QStringLiteral("停止推流"));
-		streamButton_->setProperty("state", QStringLiteral("on"));
+		SetState(streamButton_, QStringLiteral("on"));
 	} else {
 		liveLabel_->setText(QStringLiteral("● 未直播"));
-		liveLabel_->setProperty("state", QString());
+		SetState(liveLabel_, QString());
 		streamButton_->setText(QStringLiteral("開始推流"));
-		streamButton_->setProperty("state", QString());
+		SetState(streamButton_, QString());
 	}
 	if (s.recording) {
 		recLabel_->setText(QStringLiteral("● REC %1　%2 MB")
 					   .arg(FmtTime(s.recordStartNs))
 					   .arg((qulonglong)(s.recordBytes / 1048576ULL)));
-		recLabel_->setProperty("state", QStringLiteral("live"));
+		SetState(recLabel_, QStringLiteral("live"));
 		recordButton_->setText(QStringLiteral("停止錄影"));
-		recordButton_->setProperty("state", QStringLiteral("on"));
+		SetState(recordButton_, QStringLiteral("on"));
 	} else {
 		recLabel_->setText(QStringLiteral("● 未錄影"));
-		recLabel_->setProperty("state", QString());
+		SetState(recLabel_, QString());
 		recordButton_->setText(QStringLiteral("開始錄影"));
-		recordButton_->setProperty("state", QString());
+		SetState(recordButton_, QString());
 	}
-	for (QWidget *w : {static_cast<QWidget *>(liveLabel_), static_cast<QWidget *>(recLabel_),
-			   static_cast<QWidget *>(streamButton_), static_cast<QWidget *>(recordButton_)})
-		Repolish(w);
 
 	const bool busy = s.streaming || s.recording;
 	encoderBox_->setEnabled(!busy);
@@ -2520,6 +2526,14 @@ void MainWindow::UpdateStats()
 				     .arg(s.renderFps, 0, 'f', 1)
 				     .arg(s.laggedFrames)
 				     .arg(s.skippedFrames));
+	// 每分鐘記一次用量：使用者覺得耗電、會卡時，問題報告裡看得到
+	if (++perfTicks_ >= 60) {
+		perfTicks_ = 0;
+		blog(LOG_INFO, "[perf] cpu %.1f%%, render %.2f ms/frame, %.1f fps, lagged %d/%d, encoder skipped %d%s%s%s", s.cpu,
+		     (double)obs_get_average_frame_time_ns() / 1e6, s.renderFps, (int)s.laggedFrames, (int)s.totalFrames,
+		     (int)s.skippedFrames, s.streaming ? ", streaming" : "", s.recording ? ", recording" : "",
+		     isMinimized() ? ", minimized" : "");
+	}
 	RefreshTargetStatus();
 	RefreshBusState();
 	RefreshOverlayButtons();

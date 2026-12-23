@@ -196,6 +196,7 @@ private:
 	void RefreshPageStreams();
 
 	QTimer *statsTimer_ = nullptr;
+	int perfTicks_ = 0;
 	QTimer *saveTimer_ = nullptr;
 	bool stoppingStream_ = false;
 	int appliedFpsIndex_ = 3;

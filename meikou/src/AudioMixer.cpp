@@ -252,6 +252,16 @@ LevelMeter::LevelMeter(QWidget *parent) : QWidget(parent)
 	setMaximumHeight(14);
 }
 
+void LevelMeter::SetLevels(float l, float r)
+{
+	auto px = [this](float db) { return (int)(width() * Norm(db)); };
+	const bool changed = px(l) != px(l_) || px(r) != px(r_);
+	l_ = l;
+	r_ = r;
+	if (changed)
+		update();
+}
+
 void LevelMeter::paintEvent(QPaintEvent *)
 {
 	QPainter p(this);
@@ -397,7 +407,6 @@ void MixerStrip::Refresh()
 	if (!obs_source_enabled(source_) || obs_source_muted(source_))
 		holdL_ = holdR_ = kMinDb;
 	levelWidget_->SetLevels(holdL_, holdR_);
-	levelWidget_->update();
 }
 
 AudioMixer::AudioMixer(Engine &engine, QWidget *parent) : QWidget(parent), engine_(engine)
@@ -416,6 +425,8 @@ AudioMixer::AudioMixer(Engine &engine, QWidget *parent) : QWidget(parent), engin
 
 	timer_ = new QTimer(this);
 	connect(timer_, &QTimer::timeout, this, [this] {
+		if (!isVisible() || window()->isMinimized())
+			return; // 看不到混音台時不用更新音量表
 		for (auto *s : strips_)
 			s->Refresh();
 	});

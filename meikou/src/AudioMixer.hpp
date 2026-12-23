@@ -26,7 +26,7 @@ class LevelMeter : public QWidget {
 	Q_OBJECT
 public:
 	explicit LevelMeter(QWidget *parent = nullptr);
-	void SetLevels(float l, float r) { l_ = l; r_ = r; }
+	void SetLevels(float l, float r); // 長度有變才重畫
 
 protected:
 	void paintEvent(QPaintEvent *) override;

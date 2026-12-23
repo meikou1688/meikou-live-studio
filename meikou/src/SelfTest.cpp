@@ -1816,6 +1816,37 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			pump(500);
 		}
 		{
+			// 省電：縮到最小時監看畫面停止繪製，輸出照常；還原後繼續畫
+			const auto displays = window->findChildren<Display *>();
+			auto drawn = [&] {
+				uint64_t n = 0;
+				for (Display *d : displays)
+					n += d->DrawnFrames();
+				return n;
+			};
+			const uint64_t d0 = drawn();
+			const bool before = waitFor([&] { return drawn() > d0 + 4; }, 15000);
+			window->showMinimized();
+			const bool minimized = waitFor([&] { return window->isMinimized(); }, 10000);
+			pump(500);
+			const uint64_t d1 = drawn();
+			const uint32_t out1 = obs_get_total_frames();
+			pump(2000);
+			const uint64_t whileMin = drawn() - d1;
+			const uint32_t outMin = obs_get_total_frames() - out1;
+			window->showNormal();
+			const uint64_t d2 = drawn();
+			const bool after = waitFor([&] { return !window->isMinimized() && drawn() > d2 + 4; }, 15000);
+			rep.Check(QStringLiteral("縮到最小時監看畫面停止繪製、輸出照常，還原後恢復"),
+				  before && minimized && whileMin == 0 && outMin > 0 && after,
+				  QStringLiteral("%1 個監看畫面；縮小 2 秒：監看畫 %2 格、輸出 %3 格；還原後%4")
+					  .arg(displays.size())
+					  .arg(whileMin)
+					  .arg(outMin)
+					  .arg(after ? QStringLiteral("有畫面") : QStringLiteral("沒有畫面")));
+			pump(500);
+		}
+		{
 			// 鎖定版面：分隔線拖不動、記住鎖定當下的版面；解除後可以再調整
 			QAction *lock = nullptr;
 			for (QAction *act : window->findChildren<QAction *>())
