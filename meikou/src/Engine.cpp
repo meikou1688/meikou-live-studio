@@ -67,6 +67,11 @@ const char *kEncoderPreference[] = {
 
 constexpr uint32_t kOverlayChannel = 10;
 
+// 推流斷線後的重試：第一次等 2 秒，之後 libobs 每次乘 1.5 倍，最多等 10 秒（OBS 原本會一路加到 15 分鐘，
+// 由 tools/patch-obs.py 改成 10 秒）。網路斷很久再恢復，也能在十幾秒內接回來；約一小時都連不上才放棄。
+constexpr int kReconnectSec = 2;
+constexpr int kReconnectTries = 360;
+
 int PreferenceIndex(const std::string &id)
 {
 	for (size_t i = 0; i < sizeof(kEncoderPreference) / sizeof(kEncoderPreference[0]); i++)
@@ -1998,7 +2003,7 @@ bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
 		obs_output_set_video_encoder(t.output, videoEncoder_);
 		obs_output_set_audio_encoder(t.output, audioEnc, 0);
 		obs_output_set_service(t.output, t.service);
-		obs_output_set_reconnect_settings(t.output, 20, 3);
+		obs_output_set_reconnect_settings(t.output, kReconnectTries, kReconnectSec);
 		// 推流延遲：觀眾看到的畫面晚 N 秒；斷線重連時保留延遲，不會跳掉
 		if (cfg.delaySec > 0 && proto != StreamProtocol::Whip)
 			obs_output_set_delay(t.output, (uint32_t)cfg.delaySec, OBS_OUTPUT_DELAY_PRESERVE);
@@ -2014,6 +2019,8 @@ bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
 		t.kbps = 0;
 		*t.running = true; // 先標記，start 失敗或停止時再清掉
 		t.stopRequestNs = 0;
+		t.reconnectTries = 0;
+		t.reconnectWaitSec = 0;
 		if (obs_output_start(t.output)) {
 			t.status = "連線中…";
 			started++;
@@ -2309,18 +2316,28 @@ void Engine::OnOutputReconnect(void *data, calldata_t *cd)
 {
 	auto *self = static_cast<Engine *>(data);
 	int idx = self->TargetIndexOf(static_cast<obs_output_t *>(calldata_ptr(cd, "output")));
-	if (idx >= 0)
-		self->targets_[idx].status = "連線中斷，正在自動重連…";
+	const int wait = (int)calldata_int(cd, "timeout_sec");
+	std::string msg = "連線中斷，正在自動重連…";
+	if (idx >= 0) {
+		Target &t = self->targets_[idx];
+		t.reconnectWaitSec = wait;
+		t.reconnectTries++;
+		msg = "連線中斷，" + std::to_string(wait) + " 秒後自動重連（第 " + std::to_string(t.reconnectTries) + " 次）";
+		t.status = msg;
+	}
 	if (self->onOutputEvent)
-		self->onOutputEvent(idx, "reconnect", "連線中斷，正在自動重連…");
+		self->onOutputEvent(idx, "reconnect", msg);
 }
 
 void Engine::OnOutputReconnected(void *data, calldata_t *cd)
 {
 	auto *self = static_cast<Engine *>(data);
 	int idx = self->TargetIndexOf(static_cast<obs_output_t *>(calldata_ptr(cd, "output")));
-	if (idx >= 0)
+	if (idx >= 0) {
 		self->targets_[idx].status = "推流中";
+		self->targets_[idx].reconnectTries = 0;
+		self->targets_[idx].reconnectWaitSec = 0;
+	}
 	if (self->onOutputEvent)
 		self->onOutputEvent(idx, "reconnected", "已重新連線");
 }
