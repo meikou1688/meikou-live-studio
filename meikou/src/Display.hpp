@@ -7,6 +7,7 @@
 
 #include <obs.h>
 
+#include <atomic>
 #include <functional>
 #include <mutex>
 #include <vector>
@@ -24,6 +25,7 @@ public:
 	// 給自我檢查用：目前顯示範圍（畫布座標）、是不是預覽視窗
 	QRectF CurrentView() const { return ViewRect(); }
 	bool IsPreview() const { return mode_ == Mode::Preview; }
+	uint64_t DrawnFrames() const { return drawn_.load(); }
 
 	// Projector：全螢幕／獨立視窗的播出畫面，沒有邊框、不能操作（給現場大螢幕、第二螢幕）
 	enum class Mode { Program, Preview, Projector };
@@ -40,6 +42,8 @@ public:
 
 protected:
 	void showEvent(QShowEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
+	bool eventFilter(QObject *watched, QEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void paintEvent(QPaintEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
@@ -49,6 +53,8 @@ protected:
 
 private:
 	void CreateDisplay();
+	// 視窗縮到最小或被隱藏時停止繪製這個監看畫面（省電）；推流、錄影、全螢幕輸出不受影響
+	void UpdateDrawing();
 	QSize PixelSize() const;
 	bool ToCanvas(const QPointF &widgetPos, float &x, float &y) const;
 	// 監看視窗顯示的範圍（畫布座標）。選到畫面外的圖層時自動放大範圍，把它一起顯示出來
@@ -63,6 +69,7 @@ private:
 	Engine &engine_;
 	Mode mode_;
 	obs_display_t *display_ = nullptr;
+	std::atomic<uint64_t> drawn_{0}; // 畫了幾格（給自我檢查用）
 
 	EditTarget drag_;
 	int dragCorner_ = -1; // >=0 表示正在拖控制點縮放

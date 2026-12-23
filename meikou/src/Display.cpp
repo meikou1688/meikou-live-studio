@@ -60,6 +60,13 @@ void Display::CreateDisplay()
 	display_ = obs_display_create(&info, 0x2A2622); // 畫面外的區域用深灰（0xBBGGRR），和黑色畫面區分
 	if (display_)
 		obs_display_add_draw_callback(display_, Draw, this);
+	UpdateDrawing();
+}
+
+void Display::UpdateDrawing()
+{
+	if (display_)
+		obs_display_set_enabled(display_, isVisible() && !window()->isMinimized());
 }
 
 void Display::DestroyDisplay()
@@ -74,7 +81,24 @@ void Display::DestroyDisplay()
 void Display::showEvent(QShowEvent *event)
 {
 	QWidget::showEvent(event);
+	// 縮到最小是外層視窗的狀態，自己收不到通知，所以看著外層視窗
+	window()->removeEventFilter(this);
+	window()->installEventFilter(this);
 	CreateDisplay();
+	UpdateDrawing();
+}
+
+void Display::hideEvent(QHideEvent *event)
+{
+	QWidget::hideEvent(event);
+	UpdateDrawing();
+}
+
+bool Display::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == window() && (event->type() == QEvent::WindowStateChange || event->type() == QEvent::Show))
+		UpdateDrawing();
+	return QWidget::eventFilter(watched, event);
 }
 
 void Display::resizeEvent(QResizeEvent *event)
@@ -398,6 +422,7 @@ void Display::ShowContextMenu(const QPoint &globalPos, const EditTarget &t)
 void Display::Draw(void *param, uint32_t cx, uint32_t cy)
 {
 	auto *self = static_cast<Display *>(param);
+	self->drawn_++;
 	struct obs_video_info ovi;
 	if (!obs_get_video_info(&ovi) || !ovi.base_width || !ovi.base_height)
 		return;
