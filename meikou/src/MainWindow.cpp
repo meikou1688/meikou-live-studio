@@ -873,7 +873,10 @@ QWidget *MainWindow::BuildOutputTab()
 	connect(fpsBox_, &QComboBox::activated, this, [this](int) { ApplyFps(); });
 	lowLatencyBox_ = new QCheckBox(QStringLiteral("低延遲（互動直播建議開啟）"));
 	lowLatencyBox_->setChecked(true);
-	dynBitrateBox_ = new QCheckBox(QStringLiteral("網路壅塞時自動降碼率"));
+	dynBitrateBox_ = new QCheckBox(QStringLiteral("網路變慢時自動降碼率（建議開啟）"));
+	dynBitrateBox_->setChecked(true);
+	dynBitrateBox_->setToolTip(QStringLiteral("上傳速度跟不上時先降低碼率，畫面會糊一點但不會一直掉格；網路恢復後自動升回來。\n"
+						  "只對 RTMP／RTMPS 有效。錄影和推流共用同一份編碼，降碼率時錄影檔的畫質也會跟著降。"));
 	delayBox_ = new QSpinBox;
 	delayBox_->setRange(0, 600);
 	delayBox_->setSuffix(QStringLiteral(" 秒"));
@@ -2563,7 +2566,12 @@ void MainWindow::LoadSettings()
 		encoderBox_->setCurrentIndex(enc);
 	bitrateBox_->setValue(st.value("output/kbps", 6000).toInt());
 	lowLatencyBox_->setChecked(st.value("output/lowLatency", true).toBool());
-	dynBitrateBox_->setChecked(st.value("output/dynBitrate", false).toBool());
+	// 這個選項以前預設關閉，而且每次關程式都會存下來：更新後改成開啟一次，之後照使用者自己的選擇
+	if (!st.value("output/dynBitrateOnByDefault", false).toBool()) {
+		st.setValue("output/dynBitrateOnByDefault", true);
+		st.setValue("output/dynBitrate", true);
+	}
+	dynBitrateBox_->setChecked(st.value("output/dynBitrate", true).toBool());
 	delayBox_->setValue(st.value("output/delaySec", 0).toInt());
 	// main.cpp 已依這個設定啟動視訊，這裡只同步畫面上的選項
 	appliedFpsIndex_ = std::clamp(st.value("output/fpsIndex", 3).toInt(), 0, kFpsCount - 1);

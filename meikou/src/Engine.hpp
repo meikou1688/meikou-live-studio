@@ -86,6 +86,8 @@ struct Target {
 	std::string status = "未推流";
 	bool active = false;
 	bool reconnecting = false;
+	int reconnectTries = 0;   // 這次斷線已經重試幾次（接回來歸零）
+	int reconnectWaitSec = 0; // 這次重試前要等幾秒
 	// 從按下開始到 libobs 通知「已停止」之前都算使用中（連線中 libobs 還不算 active）
 	std::shared_ptr<std::atomic<bool>> running = std::make_shared<std::atomic<bool>>(false);
 	uint64_t stopRequestNs = 0; // 按下停止的時間，太久沒停就強制停止
@@ -101,7 +103,7 @@ struct EncodeConfig {
 	int videoKbps = 6000;
 	int audioKbps = 160;
 	bool lowLatency = true;
-	bool dynamicBitrate = false;
+	bool dynamicBitrate = true; // 上傳跟不上時先降碼率，不要一直掉格
 	int delaySec = 0; // 推流延遲（秒）；WebRTC 不支援
 };
 

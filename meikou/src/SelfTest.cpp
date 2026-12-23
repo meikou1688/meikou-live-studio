@@ -59,6 +59,7 @@
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QSysInfo>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QThread>
 #include <QUdpSocket>
@@ -1296,6 +1297,69 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			rep.Check(QStringLiteral("伺服器連不上時回報失敗、不當機"), true, QString::fromUtf8(be.c_str()));
 		}
 		engine.Targets().clear();
+
+		// 伺服器斷線一段時間再恢復：重試的間隔不能越拉越長，恢復後要很快接回來。
+		// 中間放一個轉送站，關掉它就等於網路斷線，不用動到收流伺服器
+		{
+			const QUrl sink(rtmpUrl);
+			QTcpServer relay;
+			std::vector<QTcpSocket *> links;
+			QObject::connect(&relay, &QTcpServer::newConnection, &relay, [&] {
+				while (QTcpSocket *in = relay.nextPendingConnection()) {
+					auto *out = new QTcpSocket(&relay);
+					in->setParent(&relay);
+					links.push_back(in);
+					links.push_back(out);
+					QObject::connect(in, &QTcpSocket::readyRead, out, [in, out] { out->write(in->readAll()); });
+					QObject::connect(out, &QTcpSocket::connected, in, [in, out] { out->write(in->readAll()); });
+					QObject::connect(out, &QTcpSocket::readyRead, in, [in, out] { in->write(out->readAll()); });
+					out->connectToHost(sink.host(), (quint16)sink.port(1935));
+				}
+			});
+			const bool listening = relay.listen(QHostAddress::LocalHost, 0);
+			const quint16 port = relay.serverPort();
+			Target rt;
+			rt.name = "斷線重連";
+			rt.server = "rtmp://127.0.0.1:" + std::to_string(port) + sink.path().toStdString();
+			rt.key = "selftest-reconnect";
+			engine.Targets().push_back(rt);
+			{
+				std::lock_guard<std::mutex> lock(evMutex);
+				events.clear();
+			}
+			std::string re;
+			const bool rok = listening && engine.StartStreaming(cfg, re);
+			const bool up = rok && waitFor([&] { return eventSeen(0, "started"); }, 20000);
+			if (up)
+				pump(3000);
+			relay.close();
+			for (QTcpSocket *s : links)
+				s->abort();
+			// 第 7 次重試時，OBS 原本的間隔已經拉長到 20 秒以上
+			int longest = 0;
+			const bool retried = up && waitFor([&] {
+				longest = std::max(longest, engine.Targets()[0].reconnectWaitSec);
+				return engine.Targets()[0].reconnectTries >= 7;
+			}, 120000);
+			rep.Check(QStringLiteral("推流斷線：一直重試，間隔最多 10 秒"), retried && longest <= 10,
+				  QStringLiteral("重試 %1 次，最長間隔 %2 秒%3").arg(engine.Targets()[0].reconnectTries).arg(longest)
+					  .arg(re.empty() ? QString() : QStringLiteral("；") + QString::fromStdString(re)));
+			const bool back = relay.listen(QHostAddress::LocalHost, port);
+			QElapsedTimer rc;
+			rc.start();
+			const bool again = retried && back && waitFor([&] { return eventSeen(0, "reconnected"); }, 30000);
+			const double took = rc.elapsed() / 1000.0;
+			const uint64_t bytes0 = again ? obs_output_get_total_bytes(engine.Targets()[0].output) : 0;
+			// 雲端 Mac 沒有顯示卡，關鍵幀可能要等很久，所以送出資料最多等 60 秒
+			const bool flowing = again && waitFor([&] {
+				return obs_output_get_total_bytes(engine.Targets()[0].output) > bytes0 + 20000;
+			}, 60000);
+			rep.Check(QStringLiteral("推流斷線：網路恢復後自動接回來、繼續送出"), flowing,
+				  QStringLiteral("恢復後 %1 秒接回來").arg(took, 0, 'f', 1));
+			engine.StopStreaming();
+			rep.Check(QStringLiteral("推流斷線：重連後可以正常停止"), waitFor([&] { return !engine.Streaming(); }, 20000));
+			engine.Targets().clear();
+		}
 
 		// 推流延遲 2 秒：輸出端回報延遲、資料照樣送出
 		{
