@@ -146,6 +146,14 @@ PhoneDialog::PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::str
 	root->addLayout(body);
 
 	auto *bottom = new QHBoxLayout;
+	backupBtn_ = new QPushButton(QStringLiteral("斷線備用影片…"));
+	backupBtn_->setToolTip(QStringLiteral("手機斷線一段時間後，自動播放預先選好的影片或音樂，連回來再切回直播"));
+	backupBtn_->setVisible(false);
+	connect(backupBtn_, &QPushButton::clicked, this, [this] {
+		if (onBackup_)
+			onBackup_(this);
+	});
+	bottom->addWidget(backupBtn_);
 	bottom->addStretch(1);
 	auto *close = new QPushButton(QStringLiteral("關閉"));
 	bottom->addWidget(close);
@@ -219,6 +227,12 @@ PhoneDialog::PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::str
 	timer_->start();
 
 	Rebuild();
+}
+
+void PhoneDialog::SetBackupHandler(std::function<void(QWidget *)> fn)
+{
+	onBackup_ = std::move(fn);
+	backupBtn_->setVisible((bool)onBackup_);
 }
 
 std::string PhoneDialog::CurrentUid() const

@@ -17,6 +17,7 @@
 #include "OverlayDialog.hpp"
 #include "PhoneDialog.hpp"
 #include "PhoneLink.hpp"
+#include "BackupCover.hpp"
 #include "Platform.hpp"
 #include "PropertiesDialog.hpp"
 #include "FfmpegLog.hpp"
@@ -342,6 +343,9 @@ MainWindow::MainWindow(Engine &engine, const QString &projectPath, QWidget *pare
 	if (QSettings().value("phone/remote", false).toBool())
 		phone_->SetRemoteEnabled(true); // 上次有開外網連線
 	phone_->RefreshRemotePorts();       // 內建 Tailscale 要轉送的埠
+	backup_ = new BackupCover(engine_, QFileInfo(projectPath_).absolutePath(), this);
+	connect(backup_, &BackupCover::Changed, this, &MainWindow::UpdatePhoneButton);
+	backup_->SetSettings(BackupSettings::Load());
 
 }
 
@@ -1963,6 +1967,14 @@ void MainWindow::ShowPhoneDialog(const std::string &focusUid)
 	if (!phone_)
 		return;
 	PhoneDialog dlg(engine_, *phone_, [this] { return AddPhoneCamera(); }, focusUid, this);
+	dlg.SetBackupHandler([this](QWidget *parent) {
+		BackupDialog bd(backup_->Settings(), parent);
+		if (bd.exec() != QDialog::Accepted)
+			return;
+		const BackupSettings s = bd.Result();
+		s.Save();
+		backup_->SetSettings(s);
+	});
 	dlg.exec();
 	UpdatePhoneButton();
 }
@@ -1971,6 +1983,10 @@ void MainWindow::UpdatePhoneButton()
 {
 	if (!phoneBtn_ || !phone_)
 		return;
+	if (backup_ && backup_->Showing()) {
+		phoneBtn_->setText(QStringLiteral("● 手機斷線，備用影片播出中"));
+		return;
+	}
 	const int n = phone_->ConnectedCount();
 	phoneBtn_->setText(n > 0 ? QStringLiteral("手機攝影機（%1 台連線）").arg(n) : QStringLiteral("手機攝影機"));
 }

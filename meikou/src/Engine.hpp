@@ -188,6 +188,17 @@ public:
 	int TransitionDuration() const { return transitionMs_; }
 	std::vector<Choice> TransitionTypes() const;
 
+	// ---------- 斷線備用影片（見 BackupCover.hpp） ----------
+	// 蓋住播出畫面，但不改變預覽／播出是哪一個；導播自己切換時會自動結束
+	std::vector<Input *> OnAirInputs() const; // 播出畫面裡顯示中的訊號源（場景會展開）
+	bool PrepareBackup(const std::string &file, const std::string &card, float volume);
+	bool BackupReady() const { return backup_ != nullptr; }
+	bool ShowBackup();
+	void HideBackup();
+	bool BackupShowing() const { return backupShowing_; }
+	void TickBackup(); // 影片沒有畫面（音樂、檔案打不開）時改顯示圖卡
+	void ReleaseBackup();
+
 	// 預覽視窗的繪製（在繪圖執行緒）；handleSize 是控制點大小（1920×1080 座標）
 	void RenderPreview(float handleSize);
 
@@ -278,6 +289,8 @@ private:
 	std::vector<obs_sceneitem_t *> TargetItems(const EditTarget &t);
 	obs_sceneitem_t *AddLayer(Input *scene, Input *src, bool fullscreen);
 	void SwapPreviewProgram(bool animated);
+	obs_source_t *ProgramSource() const; // 播出的畫面；沒有播出時是黑畫面
+	void TransitionTo(obs_source_t *dst, bool animated);
 	void RestartMediaOnSend(obs_scene_t *scene);
 	std::string NewUid(const char *prefix);
 
@@ -299,6 +312,12 @@ private:
 	obs_source_t *transition_ = nullptr;
 	std::string transitionType_ = "fade_transition";
 	int transitionMs_ = 500;
+
+	obs_scene_t *backup_ = nullptr;
+	obs_source_t *backupMedia_ = nullptr; // 由 backup_ 場景持有
+	obs_sceneitem_t *backupCard_ = nullptr;
+	bool backupShowing_ = false;
+	uint64_t backupShownNs_ = 0;
 
 	obs_scene_t *pvwOverlay_ = nullptr;
 	obs_scene_t *pgmOverlay_ = nullptr;

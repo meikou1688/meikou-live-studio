@@ -24,6 +24,7 @@
 #include "OverlayDialog.hpp"
 #include "Platform.hpp"
 #include "PhoneDialog.hpp"
+#include "BackupCover.hpp"
 #include "PhoneLink.hpp"
 #include "Tailnet.hpp"
 #include "FfmpegLog.hpp"
@@ -2867,6 +2868,113 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			engine.RemoveInput(phone->uid);
 		}
 		pump(200);
+	}
+
+	// ------------------------------------------------ 斷線備用影片
+	rep.Section(QStringLiteral("斷線備用影片"));
+	{
+		// 判斷規則（用假的時間）
+		SignalWatch w;
+		w.Update(0, false, -1);
+		const bool neverSeen = !w.EverSeen() && w.LostFor(60000) == 0;
+		w.Update(1000, true, 1000);
+		w.Update(4000, true, 4000);
+		const bool stable = w.Stable(4000);
+		w.Update(9000, false, 4100); // SRT 過了約 5 秒才回報斷線，起點要算最後收到資料的時間
+		const bool fromLastData = w.LostFor(19100) == 15000;
+		w.Update(10000, true, 10000);
+		w.Update(11000, false, 10900); // 只回來 1 秒又斷：不重新計時
+		const bool blip = w.LostFor(19100) == 15000;
+		w.Update(20000, true, 20000);
+		w.Update(22500, true, 22500);
+		rep.Check(QStringLiteral("斷線計時：沒連過不算、從最後收到資料算起、短暫恢復不重算、穩定後歸零"),
+			  neverSeen && stable && fromLastData && blip && w.LostFor(22500) == 0);
+
+		// 實際走一次：播出畫面用 SRT 送回自己的手機攝影機 → 斷線 → 備用影片 → 連回 → 切回直播
+		const QString clip = QDir(configDir).filePath(QStringLiteral("selftest-obs_x264.mkv"));
+		const int port = NextPhonePort(engine);
+		const std::string pass = NewPhonePass();
+		obs_data_t *ps = obs_data_create();
+		ApplyPhoneSettings(ps, port, pass);
+		Input *cam = engine.AddInput("ffmpeg_source", "手機 CAM 備用測試", ps);
+		obs_data_release(ps);
+		pump(1000);
+
+		BackupCover cover(engine, configDir);
+		BackupSettings bs;
+		bs.enabled = true;
+		bs.file = clip;
+		bs.seconds = 8;
+		cover.SetSettings(bs);
+
+		Target st;
+		st.name = "模擬手機";
+		st.server = "srt://127.0.0.1:" + std::to_string(port) +
+			    "?mode=caller&latency=200000&passphrase=" + pass + "&pbkeylen=16";
+		engine.Targets().clear();
+		engine.Targets().push_back(st);
+		EncodeConfig cfg;
+		cfg.encoderId = "obs_x264";
+		cfg.videoKbps = 2000;
+		std::string e;
+		auto camPicture = [&] { return cam && obs_source_get_base_width(cam->source) > 0; };
+		const bool up = engine.StartStreaming(cfg, e) && waitFor(camPicture, 20000);
+		rep.Check(QStringLiteral("模擬手機連上手機攝影機"), up, QString::fromStdString(e));
+
+		if (up) {
+			engine.SetPreview(cam);
+			engine.Cut();
+			pump(3000);
+			rep.Check(QStringLiteral("手機正常時不播備用影片"), !cover.Showing() && engine.Program() == cam);
+
+			QElapsedTimer lost;
+			lost.start();
+			engine.StopStreaming();
+			waitFor([&] { return !camPicture(); }, 15000);
+			pump(1000);
+			const bool early = cover.Showing();
+			const bool shown = waitFor([&] { return cover.Showing(); }, 20000);
+			const qint64 took = lost.elapsed();
+			rep.Check(QStringLiteral("斷線到設定的秒數才播備用影片，播出仍記為手機"),
+				  !early && shown && took >= 6500 && took <= 14000 && engine.Program() == cam,
+				  QStringLiteral("設定 8 秒，實際 %1 秒").arg(took / 1000.0, 0, 'f', 1));
+
+			waitFor([&] { return !engine.Streaming(); }, 20000);
+			const bool again = engine.StartStreaming(cfg, e) && waitFor(camPicture, 20000);
+			const bool back = again && waitFor([&] { return !cover.Showing(); }, 10000);
+			rep.Check(QStringLiteral("手機連回來後自動切回直播"), back && engine.Program() == cam,
+				  QString::fromStdString(e));
+
+			// 備用影片播出中，導播自己切走：以導播為準，而且不會再蓋上去
+			engine.StopStreaming();
+			const bool shown2 = waitFor([&] { return cover.Showing(); }, 25000);
+			engine.SetPreview(nullptr);
+			engine.Cut();
+			pump(1500);
+			rep.Check(QStringLiteral("備用影片播出中，導播可以自己切走"), shown2 && !cover.Showing() && !engine.Program());
+		}
+		if (engine.Streaming())
+			engine.StopStreaming();
+		waitFor([&] { return !engine.Streaming(); }, 20000);
+		engine.Targets().clear();
+		bs.enabled = false;
+		cover.SetSettings(bs);
+
+		BackupDialog dlg(bs);
+		dlg.show();
+		pump(300);
+		if (!shotsDir.isEmpty())
+			dlg.grab().save(QDir(shotsDir).filePath(QStringLiteral("backup-dialog.png")));
+		const BackupSettings r = dlg.Result();
+		rep.Check(QStringLiteral("斷線備用影片設定視窗"), r.file == clip && r.seconds == 8 && !r.enabled);
+		dlg.close();
+
+		if (cam) {
+			if (engine.Preview() == cam)
+				engine.SetPreview(nullptr);
+			engine.RemoveInput(cam->uid);
+		}
+		pump(300);
 	}
 
 	// ------------------------------------------------ 結束

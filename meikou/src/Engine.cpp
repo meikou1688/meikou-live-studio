@@ -409,6 +409,7 @@ void Engine::Shutdown()
 		opusEncoder_ = nullptr;
 	}
 
+	ReleaseBackup();
 	for (uint32_t i = 0; i < MAX_CHANNELS; i++)
 		obs_set_output_source(i, nullptr);
 
@@ -676,6 +677,7 @@ void Engine::RemoveInput(const std::string &uid)
 	}
 	if (pgm_ == in) {
 		obs_transition_set(transition_, obs_scene_get_source(black_));
+		backupShowing_ = false;
 		pgm_ = nullptr;
 	}
 	if (in->audioOnly && in->channel)
@@ -984,8 +986,8 @@ void Engine::SwapPreviewProgram(bool animated)
 	Input *next = pvw_, *old = pgm_;
 	obs_source_t *dst = next ? obs_scene_get_source(next->wrap) : obs_scene_get_source(black_);
 	RestartMediaOnSend(next ? next->wrap : nullptr); // 送出時影片從頭播放（直播不重來）
-	if (!animated || !obs_transition_start(transition_, OBS_TRANSITION_MODE_AUTO, (uint32_t)transitionMs_, dst))
-		obs_transition_set(transition_, dst);
+	TransitionTo(dst, animated);
+	backupShowing_ = false; // 備用影片播出中，導播自己切換：以導播為準
 	pgm_ = next;
 	SetPreview(old);
 	for (auto &ov : overlays_) {
@@ -995,6 +997,123 @@ void Engine::SwapPreviewProgram(bool animated)
 			ov->state = OverlayState::Preview;
 		ApplyOverlayState(ov.get());
 	}
+}
+
+obs_source_t *Engine::ProgramSource() const
+{
+	return obs_scene_get_source(pgm_ ? pgm_->wrap : black_);
+}
+
+void Engine::TransitionTo(obs_source_t *dst, bool animated)
+{
+	if (!animated || !obs_transition_start(transition_, OBS_TRANSITION_MODE_AUTO, (uint32_t)transitionMs_, dst))
+		obs_transition_set(transition_, dst);
+}
+
+// ---------------------------------------------------------------- 斷線備用影片
+
+std::vector<Input *> Engine::OnAirInputs() const
+{
+	std::vector<Input *> list;
+	std::function<void(Input *, int)> walk = [&](Input *in, int depth) {
+		if (!in || depth > 4)
+			return;
+		if (!in->isScene) {
+			list.push_back(in);
+			return;
+		}
+		for (const auto &layer : SceneLayers(in)) {
+			if (!layer.visible || layer.isOverlay)
+				continue;
+			for (const auto &other : inputs_)
+				if (other->uid == layer.uid)
+					walk(other.get(), depth + 1);
+		}
+	};
+	walk(pgm_, 0);
+	return list;
+}
+
+bool Engine::PrepareBackup(const std::string &file, const std::string &card, float volume)
+{
+	ReleaseBackup();
+	backup_ = CreateCanvasScene("Meikou Backup");
+	if (!backup_)
+		return false;
+	if (!card.empty()) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_string(s, "file", card.c_str());
+		if (obs_source_t *src = obs_source_create_private("image_source", "Meikou Backup Card", s)) {
+			backupCard_ = obs_scene_add(backup_, src);
+			FitToCanvas(backupCard_);
+			obs_source_release(src);
+		}
+		obs_data_release(s);
+	}
+	if (!file.empty() && os_file_exists(file.c_str())) {
+		obs_data_t *s = obs_data_create();
+		obs_data_set_bool(s, "is_local_file", true);
+		obs_data_set_string(s, "local_file", file.c_str());
+		obs_data_set_bool(s, "looping", true);
+		obs_data_set_bool(s, "restart_on_activate", true); // 每次播出都從頭開始
+		obs_data_set_bool(s, "close_when_inactive", false);
+		obs_data_set_bool(s, "hw_decode", true);
+		if (obs_source_t *src = obs_source_create_private("ffmpeg_source", "Meikou Backup Media", s)) {
+			obs_source_set_volume(src, volume);
+			FitToCanvas(obs_scene_add(backup_, src));
+			backupMedia_ = src;
+			obs_source_release(src);
+		}
+		obs_data_release(s);
+	} else if (!file.empty()) {
+		blog(LOG_WARNING, "[backup] media file not found, showing the card instead");
+	}
+	if (backupCard_)
+		obs_sceneitem_set_visible(backupCard_, !backupMedia_);
+	return true;
+}
+
+bool Engine::ShowBackup()
+{
+	if (!backup_ || !transition_)
+		return false;
+	TransitionTo(obs_scene_get_source(backup_), true);
+	backupShowing_ = true;
+	backupShownNs_ = os_gettime_ns();
+	return true;
+}
+
+void Engine::HideBackup()
+{
+	if (!backupShowing_)
+		return;
+	backupShowing_ = false;
+	TransitionTo(ProgramSource(), true);
+}
+
+void Engine::TickBackup()
+{
+	if (!backupShowing_ || !backupCard_ || !backupMedia_)
+		return;
+	const bool picture = obs_source_get_base_width(backupMedia_) > 0;
+	// 影片剛開始播時還沒有第一格，等 2 秒再判斷，免得圖卡閃一下
+	if (picture || os_gettime_ns() - backupShownNs_ > 2000000000ULL)
+		obs_sceneitem_set_visible(backupCard_, !picture);
+}
+
+void Engine::ReleaseBackup()
+{
+	if (!backup_)
+		return;
+	if (backupShowing_) {
+		backupShowing_ = false;
+		if (transition_)
+			obs_transition_set(transition_, ProgramSource());
+	}
+	backupMedia_ = nullptr;
+	backupCard_ = nullptr;
+	ReleaseCanvasScene(backup_);
+	backup_ = nullptr;
 }
 
 // 影片在預覽就要播放，所以不用 OBS 的「啟用時重新開始」（它會讓影片直到播出才開始）；
@@ -1077,7 +1196,7 @@ bool Engine::SetTransitionType(const std::string &typeId)
 	obs_source_t *nt = obs_source_create_private(typeId.c_str(), "Meikou Transition", nullptr);
 	if (!nt)
 		return false;
-	obs_source_t *cur = pgm_ ? obs_scene_get_source(pgm_->wrap) : obs_scene_get_source(black_);
+	obs_source_t *cur = backupShowing_ ? obs_scene_get_source(backup_) : ProgramSource();
 	obs_transition_set(nt, cur);
 	obs_set_output_source(0, nt);
 	obs_source_release(transition_);
@@ -2778,6 +2897,7 @@ void Engine::LoadProjectJson(const std::string &json)
 
 	if (Input *pg = FindInput(obs_data_get_string(root, "pgm")); pg && pg->wrap) {
 		obs_transition_set(transition_, obs_scene_get_source(pg->wrap));
+		backupShowing_ = false;
 		pgm_ = pg;
 	}
 	if (Input *pv = FindInput(obs_data_get_string(root, "pvw")); pv && pv->wrap)
