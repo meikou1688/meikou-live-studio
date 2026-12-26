@@ -1399,6 +1399,51 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			waitFor([&] { return !engine.Streaming(); }, 20000);
 			engine.Targets().clear();
 		}
+
+		// 推流格式：只有全部目標都是 YouTube 才用 H.265／AV1，其他情況一律 H.264
+		rep.Check(QStringLiteral("H.265／AV1 只給 YouTube"),
+			  TargetTakesCodec("rtmps://a.rtmps.youtube.com/live2", "hevc") &&
+				  TargetTakesCodec("rtmp://a.rtmp.youtube.com/live2", "av1") &&
+				  !TargetTakesCodec("rtmps://live-api-s.facebook.com:443/rtmp/", "hevc") &&
+				  !TargetTakesCodec("rtmp://live.twitch.tv/app", "hevc") && !TargetTakesCodec("srt://x:1", "hevc") &&
+				  TargetTakesCodec("rtmp://live.twitch.tv/app", "h264"));
+		auto codecTest = [&](const QString &label, const std::string &encoderId, const std::string &server,
+				     const std::string &expect, bool warnOnly) {
+			Target ct;
+			ct.name = "格式巡檢";
+			ct.server = server;
+			ct.key = "selftest-codec";
+			engine.Targets().clear();
+			engine.Targets().push_back(ct);
+			EncodeConfig ccfg;
+			ccfg.encoderId = encoderId;
+			ccfg.videoKbps = 3000;
+			ccfg.codec = "hevc";
+			std::string ce;
+			const bool cok = engine.StartStreaming(ccfg, ce);
+			const std::string used = engine.ActiveCodec();
+			const bool sent = cok && waitFor([&] {
+				engine.QueryStats();
+				return engine.Targets()[0].frames > 30;
+			}, 45000);
+			rep.Check(label, sent && used == expect,
+				  QStringLiteral("用 %1，已送出 %2 幀%3")
+					  .arg(QString::fromUtf8(CodecName(used)))
+					  .arg(engine.Targets()[0].frames)
+					  .arg(ce.empty() ? QString() : QStringLiteral("；") + QString::fromStdString(ce)),
+				  warnOnly);
+			engine.StopStreaming();
+			waitFor([&] { return !engine.Streaming(); }, 20000);
+			engine.Targets().clear();
+		};
+		const std::string sink = rtmpUrl.toUtf8().toStdString();
+		codecTest(QStringLiteral("選 H.265 但目標不是 YouTube：自動用 H.264 推流"), "obs_x264", sink, "h264", false);
+		// 網址帶 youtube.com 只是讓程式當成 YouTube，實際還是推到本機的測試伺服器
+		if (!engine.EncoderForCodec("obs_x264", "hevc").empty())
+			codecTest(QStringLiteral("H.265 推流（顯示卡編碼）"), "obs_x264", sink + "/youtube.com", "hevc", true);
+		else
+			codecTest(QStringLiteral("沒有 H.265 顯示卡編碼器：自動用 H.264 推流"), "obs_x264", sink + "/youtube.com",
+				  "h264", false);
 	} else {
 		rep.Check(QStringLiteral("推流（沒有指定測試伺服器，略過）"), false, QString(), true);
 	}

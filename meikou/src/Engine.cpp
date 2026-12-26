@@ -120,6 +120,25 @@ std::string StopMessage(int code, const char *lastError)
 	return msg;
 }
 
+bool Contains(const std::string &s, const char *part)
+{
+	return s.find(part) != std::string::npos;
+}
+
+// 編碼器屬於哪一家的硬體；0 = 軟體編碼
+int EncoderFamily(const std::string &id)
+{
+	if (Contains(id, "nvenc"))
+		return 1;
+	if (id.rfind("obs_qsv11", 0) == 0)
+		return 2;
+	if (Contains(id, "_amf"))
+		return 3;
+	if (id.rfind("com.apple.", 0) == 0 && (Contains(id, ".ave.") || Contains(id, ".gva")))
+		return 4;
+	return 0;
+}
+
 void ApplyEncoderSettings(obs_data_t *s, const std::string &id, const EncodeConfig &cfg, const char *profile)
 {
 	obs_data_set_string(s, "rate_control", "CBR");
@@ -131,7 +150,7 @@ void ApplyEncoderSettings(obs_data_t *s, const std::string &id, const EncodeConf
 		obs_data_set_string(s, "preset", "veryfast");
 		if (cfg.lowLatency)
 			obs_data_set_string(s, "tune", "zerolatency");
-	} else if (id == "obs_nvenc_h264_tex" || id == "jim_nvenc") {
+	} else if (EncoderFamily(id) == 1) {
 		obs_data_set_string(s, "preset", "p5");
 		obs_data_set_string(s, "preset2", "p5");
 		obs_data_set_string(s, "tune", cfg.lowLatency ? "ll" : "hq");
@@ -139,10 +158,17 @@ void ApplyEncoderSettings(obs_data_t *s, const std::string &id, const EncodeConf
 		obs_data_set_int(s, "bf", cfg.lowLatency ? 0 : 2);
 		obs_data_set_bool(s, "psycho_aq", true);
 		obs_data_set_bool(s, "lookahead", false);
-	} else if (id == "obs_qsv11_v2" || id == "obs_qsv11") {
+	} else if (EncoderFamily(id) == 2) {
 		obs_data_set_string(s, "latency", cfg.lowLatency ? "ultra-low" : "normal");
-	} else if (id == "h264_texture_amf") {
+		// 這三家的 B 幀預設是開的：低延遲（WebRTC 一定要）時要明確關掉
+		if (cfg.lowLatency)
+			obs_data_set_int(s, "bframes", 0);
+	} else if (EncoderFamily(id) == 3) {
 		obs_data_set_string(s, "preset", "quality");
+		if (cfg.lowLatency)
+			obs_data_set_int(s, "bf", 0);
+	} else if (EncoderFamily(id) == 4) {
+		obs_data_set_bool(s, "bframes", !cfg.lowLatency);
 	}
 }
 
@@ -1773,6 +1799,35 @@ std::vector<Choice> Engine::VideoEncoders() const
 	return list;
 }
 
+std::string Engine::EncoderForCodec(const std::string &h264Id, const std::string &codec) const
+{
+	if (codec == "h264")
+		return h264Id;
+	// 只用硬體編碼（軟體 H.265／AV1 太吃 CPU）。選了某家的編碼器就用同一家；選 x264 時有哪家用哪家
+	const int want = EncoderFamily(h264Id);
+	std::string best;
+	const char *id = nullptr;
+	for (size_t i = 0; obs_enum_encoder_types(i, &id); i++) {
+		const char *c = obs_get_encoder_codec(id);
+		if (obs_get_encoder_type(id) != OBS_ENCODER_VIDEO || !c || codec != c)
+			continue;
+		if (obs_get_encoder_caps(id) & (OBS_ENCODER_CAP_DEPRECATED | OBS_ENCODER_CAP_INTERNAL))
+			continue;
+		const int family = EncoderFamily(id);
+		if (!family || (want && family != want))
+			continue;
+		if (best.empty() || family < EncoderFamily(best))
+			best = id;
+	}
+	return best;
+}
+
+std::string Engine::ActiveCodec() const
+{
+	const char *c = videoEncoder_ ? obs_encoder_get_codec(videoEncoder_) : nullptr;
+	return c ? c : "";
+}
+
 bool Engine::EnsureEncoders(const EncodeConfig &cfg, std::string &error)
 {
 	// 有其他輸出正在用：共用同一份編碼
@@ -1801,7 +1856,10 @@ bool Engine::EnsureEncoders(const EncodeConfig &cfg, std::string &error)
 			facebook = true;
 
 	obs_data_t *vs = obs_data_create();
-	ApplyEncoderSettings(vs, cfg.encoderId, cfg, facebook ? "main" : "high");
+	const char *codec = obs_get_encoder_codec(cfg.encoderId.c_str());
+	const bool h264 = !codec || strcmp(codec, "h264") == 0;
+	ApplyEncoderSettings(vs, cfg.encoderId, cfg, !h264 || facebook ? "main" : "high");
+	encoderLowLatency_ = cfg.lowLatency;
 	videoEncoder_ = obs_video_encoder_create(cfg.encoderId.c_str(), "meikou_video", vs, nullptr);
 	obs_data_release(vs);
 
@@ -1903,6 +1961,20 @@ const char *ProtocolName(StreamProtocol p)
 	}
 }
 
+bool TargetTakesCodec(const std::string &server, const std::string &codec)
+{
+	if (codec == "h264")
+		return true;
+	std::string lower = server;
+	std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	return ProtocolOf(lower) == StreamProtocol::Rtmp && lower.find("youtube.com") != std::string::npos;
+}
+
+const char *CodecName(const std::string &codec)
+{
+	return codec == "hevc" ? "H.265" : codec == "av1" ? "AV1" : "H.264";
+}
+
 bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
 {
 	if (Streaming()) {
@@ -1950,8 +2022,46 @@ bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
 		cfg.lowLatency = true;
 	}
 
-	if (!EnsureEncoders(cfg, error))
-		return false;
+	// H.265／AV1：全部目標都收、顯示卡也能編才用，否則用 H.264
+	bool allTake = true;
+	for (const auto &t : targets_)
+		if (t.enabled && !t.server.empty() && !TargetTakesCodec(t.server, cfg.codec))
+			allTake = false;
+	const std::string h264Id = cfg.encoderId;
+	const std::string newerId = cfg.codec != "h264" && allTake ? EncoderForCodec(h264Id, cfg.codec) : std::string();
+	if (!newerId.empty()) {
+		cfg.encoderId = newerId;
+	} else if (cfg.codec != "h264") {
+		blog(LOG_INFO, "%s not usable (%s), streaming in H.264", CodecName(cfg.codec),
+		     allTake ? "no hardware encoder" : "not every target accepts it");
+		cfg.codec = "h264";
+	}
+
+	// 錄影或精彩重播已經在用編碼器時會共用同一份：格式要是這次的目標收得下的
+	if (videoEncoder_ && obs_encoder_active(videoEncoder_)) {
+		const std::string active = ActiveCodec();
+		for (const auto &t : targets_) {
+			if (t.enabled && !t.server.empty() && !TargetTakesCodec(t.server, active)) {
+				error = std::string("錄影或精彩重播正在使用 ") + CodecName(active) +
+					" 編碼，「" + t.name + "」不支援。請先停止錄影和精彩重播，再開始推流";
+				return false;
+			}
+		}
+		if (whip && !encoderLowLatency_) {
+			error = "WebRTC（WHIP）需要低延遲編碼。請先停止錄影和精彩重播，再開始推流";
+			return false;
+		}
+	}
+
+	if (!EnsureEncoders(cfg, error)) {
+		if (cfg.codec == "h264")
+			return false;
+		blog(LOG_WARNING, "Cannot create the %s encoder, falling back to H.264", CodecName(cfg.codec));
+		EncodeConfig retry = cfgIn;
+		retry.codec = "h264";
+		error.clear();
+		return StartStreaming(retry, error);
+	}
 	if (whip && !opusEncoder_) {
 		obs_data_t *os = obs_data_create();
 		obs_data_set_int(os, "bitrate", std::min(cfg.audioKbps, 160));
@@ -2030,12 +2140,21 @@ bool Engine::StartStreaming(const EncodeConfig &cfgIn, std::string &error)
 			t.status = std::string("無法開始") + (le && *le ? std::string("：") + le : "");
 		}
 	}
+	if (!started && ActiveCodec() != "h264" && !obs_encoder_active(videoEncoder_)) {
+		// 顯示卡開不了 H.265／AV1（例如編碼路數已滿）：改用 H.264 再試一次，不要讓直播開不了
+		blog(LOG_WARNING, "%s streaming could not start, falling back to H.264", CodecName(ActiveCodec()));
+		for (auto &t : targets_)
+			ReleaseTarget(t);
+		EncodeConfig retry = cfgIn;
+		retry.codec = "h264";
+		return StartStreaming(retry, error);
+	}
 	if (!started) {
 		error = "所有推流目標都無法開始，請看各目標的狀態";
 		return false;
 	}
 	streamStart_ = os_gettime_ns();
-	blog(LOG_INFO, "Streaming to %d target(s), %d kbps", started, cfg.videoKbps);
+	blog(LOG_INFO, "Streaming to %d target(s), %d kbps, %s", started, cfg.videoKbps, CodecName(ActiveCodec()));
 	return true;
 }
 

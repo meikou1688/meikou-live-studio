@@ -163,6 +163,7 @@ private:
 	void SetTargetExpanded(int row, bool expanded);
 	void UpdateTargetSummary(int row);
 	QComboBox *encoderBox_ = nullptr;
+	QComboBox *codecBox_ = nullptr; // 推流格式：H.264／H.265／AV1
 	QSpinBox *bitrateBox_ = nullptr;
 	QComboBox *fpsBox_ = nullptr;
 	QCheckBox *lowLatencyBox_ = nullptr;
