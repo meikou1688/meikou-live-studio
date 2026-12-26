@@ -55,6 +55,8 @@ target_sources(
     src/PhoneLink.hpp
     src/PhoneDialog.cpp
     src/PhoneDialog.hpp
+    src/BackupCover.cpp
+    src/BackupCover.hpp
     src/RemoteAccess.cpp
     src/RemoteAccess.hpp
     src/Tailnet.cpp

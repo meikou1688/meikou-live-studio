@@ -29,6 +29,9 @@ public:
 	PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::string()> addCam, const std::string &focusUid,
 		    QWidget *parent = nullptr);
 
+	// 按「斷線備用影片…」時要做的事；沒設定就不顯示按鈕
+	void SetBackupHandler(std::function<void(QWidget *)> fn);
+
 private:
 	void Rebuild();
 	void RefreshStatus();
@@ -38,6 +41,8 @@ private:
 	PhoneLink &link_;
 	std::function<std::string()> addCam_;
 	std::string focus_;
+	std::function<void(QWidget *)> onBackup_;
+	QPushButton *backupBtn_ = nullptr;
 	QComboBox *camBox_ = nullptr;
 	QLabel *qr_ = nullptr;
 	QLabel *status_ = nullptr;

@@ -33,6 +33,7 @@ class ProjectorWindow;
 class AudioMixer;
 class Display;
 class PhoneLink;
+class BackupCover;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
@@ -191,6 +192,7 @@ private:
 	QPushButton *updateBtn_ = nullptr; // 查到新版時出現在頂列
 	QPushButton *phoneBtn_ = nullptr;  // 手機攝影機：QR Code 與連線狀態
 	PhoneLink *phone_ = nullptr;
+	BackupCover *backup_ = nullptr;    // 手機斷線時自動播備用影片
 	ReleaseInfo newRelease_;
 	void OpenUpdateDialog(bool useKnownRelease);
 	void ExportReport();
