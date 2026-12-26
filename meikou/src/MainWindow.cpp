@@ -871,8 +871,20 @@ QWidget *MainWindow::BuildOutputTab()
 	for (const auto &f : kFps)
 		fpsBox_->addItem(QString::fromLatin1(f.name) + QStringLiteral(" fps"));
 	connect(fpsBox_, &QComboBox::activated, this, [this](int) { ApplyFps(); });
-	lowLatencyBox_ = new QCheckBox(QStringLiteral("低延遲（互動直播建議開啟）"));
-	lowLatencyBox_->setChecked(true);
+	codecBox_ = new QComboBox;
+	codecBox_->addItem(QStringLiteral("H.264（所有平台）"), QStringLiteral("h264"));
+	if (!engine_.EncoderForCodec("obs_x264", "hevc").empty())
+		codecBox_->addItem(QStringLiteral("H.265（只推 YouTube 時）"), QStringLiteral("hevc"));
+	if (!engine_.EncoderForCodec("obs_x264", "av1").empty())
+		codecBox_->addItem(QStringLiteral("AV1（只推 YouTube 時）"), QStringLiteral("av1"));
+	codecBox_->setToolTip(QStringLiteral("同樣的流量，H.265、AV1 的畫質比 H.264 好，也可以把碼率調低來省流量。\n"
+					     "Facebook、Twitch 只收 H.264：勾選的目標只要有一個不是 YouTube，就會自動改用 H.264。\n"
+					     "只列出這台電腦的顯示卡能編的格式。第一次使用請先用不公開直播試一次。"));
+	lowLatencyBox_ = new QCheckBox(QStringLiteral("低延遲（畫面早零點幾秒，但比較糊）"));
+	lowLatencyBox_->setChecked(false);
+	lowLatencyBox_->setToolTip(QStringLiteral("關閉時畫質優先：同樣的流量畫面比較清楚，錄影也是。\n"
+						  "YouTube、Facebook 本來就會晚好幾秒，開啟幾乎感覺不到差別。\n"
+						  "WebRTC（WHIP）一定要低延遲，推流時會自動套用。"));
 	dynBitrateBox_ = new QCheckBox(QStringLiteral("網路變慢時自動降碼率（建議開啟）"));
 	dynBitrateBox_->setChecked(true);
 	dynBitrateBox_->setToolTip(QStringLiteral("上傳速度跟不上時先降低碼率，畫面會糊一點但不會一直掉格；網路恢復後自動升回來。\n"
@@ -884,6 +896,7 @@ QWidget *MainWindow::BuildOutputTab()
 	delayBox_->setToolTip(QStringLiteral("觀眾看到的畫面會晚幾秒，現場出狀況時來得及切走；斷線重連時延遲會保留。\n"
 					     "WebRTC（WHIP）不支援延遲。開始推流後不能更改。"));
 	ef->addRow(QStringLiteral("編碼器"), encoderBox_);
+	ef->addRow(QStringLiteral("推流格式"), codecBox_);
 	ef->addRow(QStringLiteral("視訊碼率"), bitrateBox_);
 	ef->addRow(QStringLiteral("幀率"), fpsBox_);
 	{
@@ -2347,7 +2360,9 @@ void MainWindow::RefreshTargetStatus()
 	for (int r = 0; r < (int)ts.size() && r < (int)targetRows_.size(); r++) {
 		QString st = Q(ts[r].status);
 		if (ts[r].active && !ts[r].reconnecting)
-			st = QStringLiteral("推流中 %1 kbps").arg(ts[r].kbps, 0, 'f', 0);
+			st = QStringLiteral("推流中 %1 kbps・%2")
+				     .arg(ts[r].kbps, 0, 'f', 0)
+				     .arg(QString::fromUtf8(CodecName(engine_.ActiveCodec())));
 		if (QLabel *l = targetRows_[r].status; l && l->text() != st)
 			l->setText(st);
 	}
@@ -2358,6 +2373,7 @@ EncodeConfig MainWindow::CurrentEncodeConfig() const
 	EncodeConfig cfg;
 	cfg.encoderId = S(encoderBox_->currentData().toString());
 	cfg.videoKbps = bitrateBox_->value();
+	cfg.codec = S(codecBox_->currentData().toString());
 	cfg.lowLatency = lowLatencyBox_->isChecked();
 	cfg.dynamicBitrate = dynBitrateBox_->isChecked();
 	cfg.delaySec = delayBox_->value();
@@ -2517,6 +2533,7 @@ void MainWindow::UpdateStats()
 
 	const bool busy = s.streaming || s.recording;
 	encoderBox_->setEnabled(!busy);
+	codecBox_->setEnabled(!busy);
 	bitrateBox_->setEnabled(!busy);
 	fpsBox_->setEnabled(!busy);
 	lowLatencyBox_->setEnabled(!busy);
@@ -2565,7 +2582,14 @@ void MainWindow::LoadSettings()
 	if (enc >= 0)
 		encoderBox_->setCurrentIndex(enc);
 	bitrateBox_->setValue(st.value("output/kbps", 6000).toInt());
-	lowLatencyBox_->setChecked(st.value("output/lowLatency", true).toBool());
+	const int codec = codecBox_->findData(st.value("output/codec", QStringLiteral("h264")).toString());
+	codecBox_->setCurrentIndex(codec >= 0 ? codec : 0);
+	// 低延遲以前預設開啟（同樣流量畫質明顯較差）：更新後改成關閉一次，之後照使用者自己的選擇
+	if (!st.value("output/qualityByDefault", false).toBool()) {
+		st.setValue("output/qualityByDefault", true);
+		st.setValue("output/lowLatency", false);
+	}
+	lowLatencyBox_->setChecked(st.value("output/lowLatency", false).toBool());
 	// 這個選項以前預設關閉，而且每次關程式都會存下來：更新後改成開啟一次，之後照使用者自己的選擇
 	if (!st.value("output/dynBitrateOnByDefault", false).toBool()) {
 		st.setValue("output/dynBitrateOnByDefault", true);
@@ -2619,6 +2643,7 @@ void MainWindow::SaveSettings()
 	QSettings st;
 	st.setValue("output/encoder", encoderBox_->currentData().toString());
 	st.setValue("output/kbps", bitrateBox_->value());
+	st.setValue("output/codec", codecBox_->currentData().toString());
 	st.setValue("output/lowLatency", lowLatencyBox_->isChecked());
 	st.setValue("output/dynBitrate", dynBitrateBox_->isChecked());
 	st.setValue("output/delaySec", delayBox_->value());

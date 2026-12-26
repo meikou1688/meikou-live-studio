@@ -102,7 +102,8 @@ struct EncodeConfig {
 	std::string encoderId;
 	int videoKbps = 6000;
 	int audioKbps = 160;
-	bool lowLatency = true;
+	bool lowLatency = false; // 開啟時不用 B 幀和前瞻分析，畫面早零點幾秒，但同樣流量畫質明顯較差
+	std::string codec = "h264"; // 推流的影像格式：h264、hevc、av1；後兩種只有全部目標都是 YouTube 時才用
 	bool dynamicBitrate = true; // 上傳跟不上時先降碼率，不要一直掉格
 	int delaySec = 0; // 推流延遲（秒）；WebRTC 不支援
 };
@@ -111,6 +112,11 @@ struct EncodeConfig {
 enum class StreamProtocol { Rtmp, Srt, Whip };
 StreamProtocol ProtocolOf(const std::string &server);
 const char *ProtocolName(StreamProtocol p);
+
+// 這個推流目標收不收 hevc／av1（Facebook、Twitch、SRT、WebRTC 和自訂伺服器一律用最通用的 H.264）
+bool TargetTakesCodec(const std::string &server, const std::string &codec);
+// 介面顯示用：h264 → H.264
+const char *CodecName(const std::string &codec);
 
 struct Stats {
 	double cpu = 0.0;
@@ -219,6 +225,9 @@ public:
 
 	// ---------- 輸出 ----------
 	std::vector<Choice> VideoEncoders() const;
+	// 選了 h264Id 這個編碼器時，編 codec（hevc／av1）要用哪個硬體編碼器；沒有就回傳空字串
+	std::string EncoderForCodec(const std::string &h264Id, const std::string &codec) const;
+	std::string ActiveCodec() const; // 目前編碼器的格式：h264、hevc、av1；沒有編碼器時是空字串
 	std::vector<Target> &Targets() { return targets_; }
 	bool StartStreaming(const EncodeConfig &cfg, std::string &error);
 	void StopStreaming();
@@ -297,6 +306,7 @@ private:
 	EditTarget selection_;
 
 	obs_encoder_t *videoEncoder_ = nullptr;
+	bool encoderLowLatency_ = false; // videoEncoder_ 是不是用低延遲設定建立的
 	obs_encoder_t *audioEncoder_ = nullptr;
 	obs_encoder_t *opusEncoder_ = nullptr; // WebRTC（WHIP）用
 	obs_output_t *recordOutput_ = nullptr;
