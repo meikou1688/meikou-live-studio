@@ -31,6 +31,7 @@ PATCHES = [
 \t/* Meikou: live SRT listener input (phone camera) */
 \tbool live;
 \tbool live_synced;
+\tint64_t live_begin;
 \tint live_late_count;
 \tint64_t live_late_max;
 \tint64_t live_late_since;
@@ -64,6 +65,7 @@ bool mp_media_prepare_frames(mp_media_t *m)
         """/* Meikou: live SRT listener input (phone camera), see tools/patch-obs.py */
 #define LIVE_MARGIN 250000000LL       /* kept between arrival and playback */
 #define LIVE_EXTRA_MAX 750000000LL    /* most that may be added when frames keep arriving late */
+#define LIVE_CATCH_UP 1500000000LL    /* longest time without a picture while catching up */
 #define LIVE_LATE_WINDOW 20000000000LL
 #define LIVE_LATE_MIN 15000000LL
 #define LIVE_LATE_OUTAGE 800000000LL  /* later than this is an outage, not jitter */
@@ -124,6 +126,7 @@ static void mp_live_start(mp_media_t *m)
 \tm->base_ts = 0;
 \tm->play_sys_ts = m->start_ts - ahead + LIVE_MARGIN;
 \tm->next_ns = (uint64_t)m->play_sys_ts;
+\tm->live_begin = now;
 \tm->live_synced = false;
 \tblog(LOG_INFO, "MP: live input: %d ms of old data skipped",
 \t     (int)((now - m->play_sys_ts) / 1000000));
@@ -136,6 +139,14 @@ static void mp_live_check(mp_media_t *m)
 \tconst int64_t late = now - mp_live_due(m, mp_media_get_next_min_pts(m));
 
 \tif (!m->live_synced) {
+\t\tif (late > 0 && now - m->live_begin > LIVE_CATCH_UP) {
+\t\t\t/* a slow computer, or a sender slower than real time: show what there is, never stay black */
+\t\t\tm->play_sys_ts += late;
+\t\t\tm->next_ns = (uint64_t)now;
+\t\t\tm->live_synced = true;
+\t\t\tblog(LOG_INFO, "MP: live input: could not catch up, playing %d ms late", (int)(late / 1000000));
+\t\t\treturn;
+\t\t}
 \t\tm->live_synced = late <= 0;
 \t\treturn;
 \t}
