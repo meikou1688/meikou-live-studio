@@ -500,6 +500,7 @@ jobs:
           if kill -0 ${pid} 2>/dev/null; then echo 'SELFTEST TIMEOUT'; kill -9 ${pid}; fi
           rc=0; wait ${pid} || rc=$?; echo "selftest exit code: ${rc}"
           sleep 1
+          if (( rc > 128 )) python3 tools/mac-crash.py selftest || true
           kill ${sink} 2>/dev/null || true
           cp -R "${TMPDIR}meikou-selftest/logs" selftest/ 2>/dev/null || true
           cat selftest/report.json 2>/dev/null || echo 'no report'
