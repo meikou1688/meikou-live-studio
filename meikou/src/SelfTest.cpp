@@ -2940,7 +2940,9 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				  QStringLiteral("設定 8 秒，實際 %1 秒").arg(took / 1000.0, 0, 'f', 1));
 
 			waitFor([&] { return !engine.Streaming(); }, 20000);
-			const bool again = engine.StartStreaming(cfg, e) && waitFor(camPicture, 20000);
+			// 測試機沒有顯示卡，備用影片、編碼、解碼同時跑時，推流要好幾秒才送出第一格（Mac 實測 7～11 秒，
+			// 也遇過 20 秒還沒送出）；這裡只是等模擬的手機連回來，要檢查的「自動切回」仍是 10 秒內
+			const bool again = engine.StartStreaming(cfg, e) && waitFor(camPicture, 60000);
 			const bool back = again && waitFor([&] { return !cover.Showing(); }, 10000);
 			rep.Check(QStringLiteral("手機連回來後自動切回直播"), back && engine.Program() == cam,
 				  QString::fromStdString(e));
