@@ -564,7 +564,7 @@ jobs:
           PY
 
   release:
-    name: Publish pre-release
+    name: Publish release
     needs: [windows, macos, gate]
     # 只有 main 分支發布；試編分支（例如 OBS 核心更新）只編譯與巡檢。
     # Windows 與 Mac 的巡檢關卡都通過才發布，避免自動更新把沒通過的版本推給使用者
@@ -679,7 +679,7 @@ jobs:
             if grep -qi '"platform": *"[^"]*windows' selftest/report.json; then n=windows; else n=macos; fi
             (cd selftest && zip -qr "../dist/SelfTest-${n}.zip" . -x 'selftest-*')
           fi
-          gh release create "v${MEIKOU_VERSION}" dist/* --prerelease \
+          gh release create "v${MEIKOU_VERSION}" dist/* --latest \
             --title "Meikou Live Studio ${MEIKOU_VERSION}" --notes "$notes" --target "${GITHUB_SHA}"
       - name: Write the version number into the changelog
         # 「## 下一版」改成這一版的版號，寫回 main（.md 變更不會觸發編譯）
