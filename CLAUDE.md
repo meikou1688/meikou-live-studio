@@ -14,7 +14,7 @@
 
 - `.github/workflows/build.yml`
   - `Self-test gate`：兩個平台都要有巡檢報告，`failed == 0`，而且實際安裝測試（`install.json`）每一項都要通過。
-  - `Publish pre-release`：只有 gate 成功才會執行。發布前，「Both platforms must be complete」步驟會再檢查一次：Windows Setup.exe、Windows 免安裝 zip、macOS .pkg、macOS zip 四個檔案都要在，兩份巡檢報告都要 0 失敗。少一樣就不發布。
+  - `Publish release`：只有 gate 成功才會執行。發布前，「Both platforms must be complete」步驟會再檢查一次：Windows Setup.exe、Windows 免安裝 zip、macOS .pkg、macOS zip 四個檔案都要在，兩份巡檢報告都要 0 失敗。少一樣就不發布。
 - 程式內的自動更新（`meikou/src/Updater.cpp`）：同一個 Release 裡要同時有 Windows 與 macOS 安裝檔，才會被當成新版本。只有單一平台的 Release 不會推給任何使用者。
 - **不可以為了讓發布通過，而放寬或拿掉上面任何一道檢查。** 巡檢失敗要修程式。如果確定是測試機環境造成的不穩定，要先把那項測試改穩，並在 commit 說明寫明原因。
 
