@@ -55,4 +55,5 @@ Meikou Live Studio 不收集、不上傳任何使用資料或個人資料，沒�
 
 ## Contact
 
-<https://github.com/meikou1688/meikou-live-studio/issues>
+- Email：<meikou.tw@gmail.com>
+- <https://github.com/meikou1688/meikou-live-studio/issues>（公開，請不要貼上串流金鑰或個人資料 / public; please do not post stream keys or personal information）
