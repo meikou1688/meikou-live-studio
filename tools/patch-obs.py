@@ -33,6 +33,41 @@ PATCHES = [
 """,
     ),
 
+    # macOS：監看畫面改大小時，libobs 把更新排到主執行緒稍後再做。如果這時視窗已經關閉，
+    # 它會去碰已經釋放的視窗而當機。監看畫面釋放時做記號，排隊中的更新看到記號就不做
+    (
+        "obs-studio/libobs-opengl/gl-cocoa.m",
+        "#import <AppKit/AppKit.h>\n",
+        """#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+
+/* Meikou: set on a swap chain's context once the swap chain is gone */
+static const char meikou_swap_gone;
+""",
+    ),
+    (
+        "obs-studio/libobs-opengl/gl-cocoa.m",
+        """    if (platformContext && swapContext) {
+        CGLContextObj platformContextObj = platformContext.CGLContextObj;
+        CGLLockContext(platformContextObj);
+        CGLContextObj swapContextObj = swapContext.CGLContextObj;
+""",
+        """    if (platformContext && swapContext) {
+        objc_setAssociatedObject(swapContext, &meikou_swap_gone, @YES, OBJC_ASSOCIATION_RETAIN);
+
+        CGLContextObj platformContextObj = platformContext.CGLContextObj;
+        CGLLockContext(platformContextObj);
+        CGLContextObj swapContextObj = swapContext.CGLContextObj;
+""",
+    ),
+    (
+        "obs-studio/libobs-opengl/gl-cocoa.m",
+        "            updateSwapchainFramebuffer(device, updateData);\n",
+        """            if (!objc_getAssociatedObject(swapContext, &meikou_swap_gone))
+                updateSwapchainFramebuffer(device, updateData);
+""",
+    ),
+
     # ---- 手機攝影機（SRT 監聽）的延遲 ----
     # OBS 的媒體來源連上後要先讀 0.7 秒左右的資料來判斷格式，然後從「第一格」開始用正常速度播，
     # 這段時間就變成永遠追不回來的延遲（手機剛連上時沒有馬上送關鍵畫面的話更久）。

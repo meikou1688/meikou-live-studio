@@ -6,9 +6,11 @@
 
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPlatformSurfaceEvent>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <algorithm>
 #include <cmath>
@@ -42,6 +44,10 @@ void Display::CreateDisplay()
 {
 	if (display_ || !windowHandle())
 		return;
+
+	// 關閉視窗時，Qt 會先拿掉原生視窗，這個元件還在；要趕在那之前停止繪製（見 eventFilter）
+	windowHandle()->removeEventFilter(this);
+	windowHandle()->installEventFilter(this);
 
 	QSize px = PixelSize();
 	struct gs_init_data info = {};
@@ -98,6 +104,11 @@ bool Display::eventFilter(QObject *watched, QEvent *event)
 {
 	if (watched == window() && (event->type() == QEvent::WindowStateChange || event->type() == QEvent::Show))
 		UpdateDrawing();
+	// 原生視窗即將消失：不先釋放的話，libobs 會繼續畫到已經不存在的視窗（macOS 會當機）。
+	// 視窗再打開時 showEvent 會重新建立
+	if (event->type() == QEvent::PlatformSurface && qobject_cast<QWindow *>(watched) &&
+	    static_cast<QPlatformSurfaceEvent *>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)
+		DestroyDisplay();
 	return QWidget::eventFilter(watched, event);
 }
 
