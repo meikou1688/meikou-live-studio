@@ -41,9 +41,13 @@ $pri = Join-Path ([IO.Path]::GetTempPath()) ("meikou-pri-" + [guid]::NewGuid())
 New-Item -ItemType Directory $pri | Out-Null
 Copy-Item "$here\Assets" $pri -Recurse
 Set-Content "$pri\AppxManifest.xml" $xml -Encoding utf8 -NoNewline
-& "$bin\makepri.exe" createconfig /cf "$pri\..\$(Split-Path $pri -Leaf).xml" /dq zh-TW /pv 10.0.0 /o
+& "$bin\makepri.exe" createconfig /cf "$pri.xml" /dq zh-TW /pv 10.0.0 /o
 if ($LASTEXITCODE -ne 0) { throw 'makepri createconfig failed' }
-& "$bin\makepri.exe" new /pr $pri /cf "$pri\..\$(Split-Path $pri -Leaf).xml" /mn "$pri\AppxManifest.xml" /of "$pri\resources.pri" /o
+# 預設會把高解析度圖示拆成另外的資源套件；我們只有一個套件，所以全部放進同一份 resources.pri
+[xml]$cfg = Get-Content "$pri.xml" -Raw
+$split = $cfg.resources.SelectSingleNode('packaging')
+if ($split) { [void]$cfg.resources.RemoveChild($split); $cfg.Save("$pri.xml") }
+& "$bin\makepri.exe" new /pr $pri /cf "$pri.xml" /mn "$pri\AppxManifest.xml" /of "$pri\resources.pri" /o
 if ($LASTEXITCODE -ne 0) { throw 'makepri new failed' }
 Copy-Item "$pri\*" $Source -Recurse -Force
 Remove-Item $pri, "$pri.xml" -Recurse -Force
