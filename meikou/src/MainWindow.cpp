@@ -1,6 +1,7 @@
 #include "MainWindow.hpp"
 #include "Gpu.hpp"
 #include "FlowLayout.hpp"
+#include "RowButton.hpp"
 #include "MediaControl.hpp"
 #include "MeetingDialog.hpp"
 #include "VirtualCam.hpp"
@@ -286,14 +287,7 @@ MainWindow::MainWindow(Engine &engine, const QString &projectPath, QWidget *pare
 	tabs->addTab(scrollable(BuildSourcesTab()), QStringLiteral("訊號源"));
 	bottomSplit_ = new QSplitter(Qt::Horizontal);
 	bottomSplit_->setObjectName(QStringLiteral("bottomSplit"));
-	// 左半放進可捲動區：螢幕較矮時改成捲動，不會把按鈕擠扁
-	auto *rowsScroll = new QScrollArea;
-	rowsScroll->setWidget(rowsPanel_);
-	rowsScroll->setWidgetResizable(true);
-	rowsScroll->setFrameShape(QFrame::NoFrame);
-	rowsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	rowsScroll->setMinimumWidth(420);
-	bottomSplit_->addWidget(rowsScroll);
+	bottomSplit_->addWidget(rowsPanel_); // 場景與來源各自在清單裡捲動
 	bottomSplit_->addWidget(tabs);
 	bottomSplit_->setChildrenCollapsible(false);
 	bottomSplit_->setStretchFactor(0, 1);
@@ -426,6 +420,7 @@ QWidget *MainWindow::BuildTopBar()
 	resetLayoutAction_ = layoutMenu->addAction(QStringLiteral("恢復預設版面"), this, [this] {
 		mainSplit_->setSizes({520, 420});
 		bottomSplit_->setSizes({800, 800});
+		rowsSplit_->setSizes({320, 480});
 	});
 	layoutBtn_->setMenu(layoutMenu);
 	// 畫面輸出：播出畫面全螢幕到其他螢幕（現場大螢幕），或開成獨立視窗
@@ -562,27 +557,28 @@ QWidget *MainWindow::BuildSwitcher()
 	monitors->addLayout(pgmBox, 1);
 	v->addLayout(monitors, 1);
 
-	// 下方左半：場景、訊號源、疊加（右半是功能分頁，由建構子組合）
+	// 下方左半：場景、來源兩個大區塊並排，各自是一列一項的直式清單（右半是功能分頁，由建構子組合）
 	rowsPanel_ = new QWidget;
+	rowsPanel_->setMinimumWidth(440);
 	auto *rv = new QVBoxLayout(rowsPanel_);
 	rv->setContentsMargins(10, 4, 6, 10);
-	rv->setSpacing(8);
+	rowsSplit_ = new QSplitter(Qt::Horizontal);
+	rowsSplit_->setObjectName(QStringLiteral("rowsSplit"));
+	rowsSplit_->setChildrenCollapsible(false);
+	rv->addWidget(rowsSplit_);
 
-	// 場景列：點一下放到預覽並成為「目前場景」，下面兩列只顯示這個場景的內容
-	auto *sceneGroup = new QGroupBox(QStringLiteral("場景　（點一下放到預覽・F1–F12・送出後再按一次撤回）"));
-	auto *sceneOuter = new QHBoxLayout(sceneGroup);
+	// 場景：點一下放到預覽並成為「目前場景」，來源區塊只顯示這個場景的內容
+	auto *sceneGroup = new QGroupBox(QStringLiteral("場景　F1–F12"));
+	sceneGroup->setMinimumWidth(150);
+	auto *sceneOuter = new QVBoxLayout(sceneGroup);
 	sceneList_ = new QListWidget;
 	sceneList_->setObjectName(QStringLiteral("sceneList"));
-	sceneList_->setViewMode(QListView::IconMode);
-	sceneList_->setFlow(QListView::LeftToRight);
-	sceneList_->setWrapping(true);
-	sceneList_->setResizeMode(QListView::Adjust);
-	sceneList_->setMovement(QListView::Static);
-	sceneList_->setGridSize(QSize(100, 32)); // 精簡尺寸，一排放得下更多場景
-	sceneList_->setUniformItemSizes(true);
+	sceneList_->setSpacing(1);
+	sceneList_->setIconSize(QSize(10, 10)); // 目前場景的 ▶
+	sceneList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	sceneList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 	sceneList_->setSelectionMode(QAbstractItemView::NoSelection);
 	sceneList_->setFocusPolicy(Qt::NoFocus);
-	sceneList_->setFixedHeight(72); // 兩排；更多時可以上下捲動
 	sceneList_->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(sceneList_, &QListWidget::itemClicked, this,
 		[this](QListWidgetItem *it) { SelectScene(S(it->data(Qt::UserRole).toString())); });
@@ -613,29 +609,44 @@ QWidget *MainWindow::BuildSwitcher()
 	});
 	sceneOuter->addWidget(sceneList_, 1);
 	auto *newScene = new QPushButton(QStringLiteral("＋ 新增場景"));
-	newScene->setFixedSize(112, 26); // 右側工具按鈕統一大小、對齊
+	newScene->setFixedSize(112, 26); // 工具按鈕統一大小
 	newScene->setObjectName(QStringLiteral("accent"));
 	connect(newScene, &QPushButton::clicked, this, &MainWindow::NewScene);
-	auto *sceneBtns = new QVBoxLayout;
-	sceneBtns->addWidget(newScene);
-	sceneBtns->addStretch(1);
-	sceneOuter->addLayout(sceneBtns);
-	rv->addWidget(sceneGroup);
+	sceneOuter->addWidget(newScene);
+	rowsSplit_->addWidget(sceneGroup);
 
-	// 目前場景的訊號源
+	// 來源：目前場景的訊號源在上、疊加在下，同一個清單一起捲動
 	busGroup_ = new QGroupBox;
-	auto *busOuter = new QHBoxLayout(busGroup_);
+	busGroup_->setMinimumWidth(262); // 場景名稱再長也不會把欄位撐寬
+	auto *busOuter = new QVBoxLayout(busGroup_);
 	auto *busScroll = new QScrollArea;
+	busScroll->setObjectName(QStringLiteral("rowScroll"));
 	busScroll->setWidgetResizable(true);
-	busScroll->setFrameShape(QFrame::NoFrame);
-	busScroll->setFixedHeight(64); // 兩排；更多時可以上下捲動
 	busScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	auto *busInner = new QWidget;
-	busLayout_ = new FlowLayout(busInner, 6, 6); // 放不下自動換行
-	busScroll->setWidget(busInner);
+	auto *rowInner = new QWidget;
+	rowInner->setObjectName(QStringLiteral("rowInner"));
+	auto *iv = new QVBoxLayout(rowInner);
+	iv->setContentsMargins(4, 4, 4, 4);
+	iv->setSpacing(4);
+	auto section = [iv](const QString &title) {
+		auto *head = new QLabel(title);
+		head->setObjectName(QStringLiteral("rowHead"));
+		iv->addWidget(head);
+		auto *rows = new QVBoxLayout;
+		rows->setSpacing(4);
+		iv->addLayout(rows);
+		return rows;
+	};
+	busLayout_ = section(QStringLiteral("訊號源　1–9"));
+	ovlLayout_ = section(QStringLiteral("疊加 OVL　QWERTY"));
+	iv->addStretch(1);
+	busScroll->setWidget(rowInner);
 	busOuter->addWidget(busScroll, 1);
+	auto *tools = new FlowLayout(nullptr, 6, 4); // 欄位變窄時按鈕自動換行
+	busOuter->addLayout(tools);
+
 	auto *addSrc = new QPushButton(QStringLiteral("＋ 新增訊號源"));
-	addSrc->setFixedSize(112, 26); // 右側工具按鈕統一大小、對齊
+	addSrc->setFixedSize(112, 26);
 	addSrc->setObjectName(QStringLiteral("accent"));
 	auto *menu = new QMenu(addSrc);
 	struct Item {
@@ -666,49 +677,10 @@ QWidget *MainWindow::BuildSwitcher()
 		connect(a, &QAction::triggered, this, [this, kind] { AddSourceOfType(kind); });
 	}
 	addSrc->setMenu(menu);
-	auto *addExisting = new QPushButton(QStringLiteral("＋ 加入既有"));
-	addExisting->setFixedSize(112, 26); // 右側工具按鈕統一大小、對齊
-	addExisting->setToolTip(QStringLiteral("把其他場景用過的訊號源加進目前場景"));
-	auto *existMenu = new QMenu(addExisting);
-	connect(existMenu, &QMenu::aboutToShow, this, [this, existMenu] {
-		existMenu->clear();
-		Input *scene = CurrentScene();
-		const auto layers = engine_.SceneLayers(scene);
-		for (Input *in : engine_.VideoInputs()) {
-			bool inScene = false;
-			for (const auto &l : layers)
-				inScene = inScene || l.uid == in->uid;
-			if (inScene)
-				continue;
-			const std::string uid = in->uid;
-			existMenu->addAction(Q(in->name), this, [this, uid] { ComposeSource(uid); });
-		}
-		if (existMenu->isEmpty())
-			existMenu->addAction(QStringLiteral("（沒有其他訊號源）"))->setEnabled(false);
-	});
-	addExisting->setMenu(existMenu);
-	auto *btnCol = new QVBoxLayout;
-	btnCol->setSpacing(4);
-	btnCol->addWidget(addSrc);
-	btnCol->addWidget(addExisting);
-	btnCol->addStretch(1);
-	busOuter->addLayout(btnCol);
-	rv->addWidget(busGroup_);
+	tools->addWidget(addSrc);
 
-	// 目前場景的疊加
-	ovlGroup_ = new QGroupBox;
-	auto *ovlOuter = new QHBoxLayout(ovlGroup_);
-	auto *ovlScroll = new QScrollArea;
-	ovlScroll->setWidgetResizable(true);
-	ovlScroll->setFrameShape(QFrame::NoFrame);
-	ovlScroll->setFixedHeight(58); // 兩排
-	ovlScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	auto *ovlInner = new QWidget;
-	ovlLayout_ = new FlowLayout(ovlInner, 6, 6);
-	ovlScroll->setWidget(ovlInner);
-	ovlOuter->addWidget(ovlScroll, 1);
 	auto *addOvl = new QPushButton(QStringLiteral("＋ 新增疊加"));
-	addOvl->setFixedSize(112, 26); // 右側工具按鈕統一大小、對齊
+	addOvl->setFixedSize(112, 26);
 	addOvl->setObjectName(QStringLiteral("accent"));
 	auto *ovlMenu = new QMenu(addOvl);
 	const char *kinds[][2] = {{"台標", "logo"}, {"姓名條", "lower"}, {"跑馬燈", "ticker"},
@@ -718,34 +690,50 @@ QWidget *MainWindow::BuildSwitcher()
 		ovlMenu->addAction(QString::fromUtf8(k[0]), this, [this, kind] { AddOverlayOfKind(kind); });
 	}
 	addOvl->setMenu(ovlMenu);
-	auto *addExistingOvl = new QPushButton(QStringLiteral("＋ 加入既有"));
-	addExistingOvl->setFixedSize(112, 26); // 右側工具按鈕統一大小、對齊
-	addExistingOvl->setToolTip(QStringLiteral("把其他場景用過的疊加素材加進目前場景"));
-	auto *existOvlMenu = new QMenu(addExistingOvl);
-	connect(existOvlMenu, &QMenu::aboutToShow, this, [this, existOvlMenu] {
-		existOvlMenu->clear();
+	tools->addWidget(addOvl);
+
+	// 加入既有：其他場景用過的訊號源與疊加
+	auto *addExisting = new QPushButton(QStringLiteral("＋ 加入既有"));
+	addExisting->setFixedSize(112, 26);
+	addExisting->setToolTip(QStringLiteral("把其他場景用過的訊號源或疊加素材加進目前場景"));
+	auto *existMenu = new QMenu(addExisting);
+	connect(existMenu, &QMenu::aboutToShow, this, [this, existMenu] {
+		existMenu->clear();
 		const auto layers = engine_.SceneLayers(CurrentScene());
+		auto inScene = [&layers](const std::string &uid) {
+			return std::any_of(layers.begin(), layers.end(), [&uid](const LayerInfo &l) { return l.uid == uid; });
+		};
+		auto none = [existMenu](const QString &text) { existMenu->addAction(text)->setEnabled(false); };
+		existMenu->addSection(QStringLiteral("訊號源"));
+		int n = 0;
+		for (Input *in : engine_.VideoInputs()) {
+			if (inScene(in->uid))
+				continue;
+			const std::string uid = in->uid;
+			existMenu->addAction(Q(in->name), this, [this, uid] { ComposeSource(uid); });
+			n++;
+		}
+		if (n == 0)
+			none(QStringLiteral("（沒有其他訊號源）"));
+		existMenu->addSection(QStringLiteral("疊加 OVL"));
+		n = 0;
 		for (const auto &ov : engine_.Overlays()) {
-			bool inScene = false;
-			for (const auto &l : layers)
-				inScene = inScene || l.uid == ov->uid;
-			if (inScene)
+			if (inScene(ov->uid))
 				continue;
 			const std::string uid = ov->uid;
-			existOvlMenu->addAction(Q(ov->name), this, [this, uid] { AddOverlayToCurrentScene(uid); });
+			existMenu->addAction(Q(ov->name), this, [this, uid] { AddOverlayToCurrentScene(uid); });
+			n++;
 		}
-		if (existOvlMenu->isEmpty())
-			existOvlMenu->addAction(QStringLiteral("（沒有其他疊加素材）"))->setEnabled(false);
+		if (n == 0)
+			none(QStringLiteral("（沒有其他疊加素材）"));
 	});
-	addExistingOvl->setMenu(existOvlMenu);
-	auto *ovlCol = new QVBoxLayout;
-	ovlCol->setSpacing(4);
-	ovlCol->addWidget(addOvl);
-	ovlCol->addWidget(addExistingOvl);
-	ovlCol->addStretch(1);
-	ovlOuter->addLayout(ovlCol);
-	rv->addWidget(ovlGroup_);
-	rv->addStretch(1);
+	addExisting->setMenu(existMenu);
+	tools->addWidget(addExisting);
+
+	rowsSplit_->addWidget(busGroup_);
+	rowsSplit_->setStretchFactor(0, 2);
+	rowsSplit_->setStretchFactor(1, 3);
+	rowsSplit_->setSizes({320, 480});
 	return w;
 }
 
@@ -1462,8 +1450,7 @@ void MainWindow::RebuildRows()
 	}
 	Input *sc = CurrentScene();
 	const QString sceneName = sc ? Q(sc->name) : QStringLiteral("（還沒有場景）");
-	busGroup_->setTitle(QStringLiteral("「%1」的訊號源　（點一下顯示／隱藏・1–9・右鍵更多）").arg(sceneName));
-	ovlGroup_->setTitle(QStringLiteral("「%1」的疊加 OVL　（點一下顯示／隱藏・QWERTY・右鍵更多）").arg(sceneName));
+	busGroup_->setTitle(QStringLiteral("「%1」的來源").arg(sceneName));
 
 	int nSrc = 0, nOvl = 0;
 	for (const auto &l : engine_.SceneLayers(sc)) {
@@ -1475,16 +1462,12 @@ void MainWindow::RebuildRows()
 		if (ov && n < (int)std::strlen(kOverlayKeys))
 			key = QString(QLatin1Char(kOverlayKeys[n]));
 		n++;
-		auto *b = new QPushButton(key.isEmpty() ? Q(l.name) : QStringLiteral("%1  %2").arg(key, Q(l.name)));
+		auto *b = new RowButton(key, Q(l.name));
 		b->setObjectName(ov ? QStringLiteral("ovlButton") : QStringLiteral("busButton"));
 		b->setProperty("layer", QVariant::fromValue<qlonglong>(l.id));
-		b->setMinimumSize(ov ? 60 : 72, ov ? 26 : 28);
-		b->setMaximumHeight(ov ? 26 : 28);
-		if (!ov)
-			b->setMaximumWidth(150);
 		b->setFocusPolicy(Qt::NoFocus);
 		b->setContextMenuPolicy(Qt::CustomContextMenu);
-		b->setToolTip(QStringLiteral("%1\n點一下在這個場景裡顯示／隱藏").arg(Q(l.name)));
+		b->setToolTip(QStringLiteral("%1\n點一下在這個場景裡顯示／隱藏；右鍵更多").arg(Q(l.name)));
 		const int64_t id = l.id;
 		const LayerInfo info = l;
 		connect(b, &QPushButton::clicked, this, [this, id] { ToggleLayer(id); });
@@ -1499,7 +1482,8 @@ void MainWindow::RebuildRows()
 			bv->setSpacing(2);
 			bv->addWidget(b);
 			auto *ctl = new QHBoxLayout;
-			ctl->setSpacing(2);
+			ctl->setContentsMargins(32, 0, 0, 2); // 對齊名稱
+			ctl->setSpacing(4);
 			const std::string uid = l.uid;
 			auto mk = [&](const QString &icon, const QString &tip, auto fn) {
 				auto *mb = new QPushButton;
@@ -1527,22 +1511,24 @@ void MainWindow::RebuildRows()
 			auto *time = new QLabel;
 			time->setObjectName(QStringLiteral("mediaTime"));
 			time->setProperty("media", Q(uid));
+			time->setMinimumWidth(1); // 欄位很窄時不要把整列撐出去
 			ctl->addWidget(time, 1);
 			bv->addLayout(ctl);
-			box->setMaximumWidth(190);
 			busLayout_->addWidget(box);
 			continue;
 		}
 		(ov ? ovlLayout_ : busLayout_)->addWidget(b);
 	}
 	if (nSrc == 0) {
-		auto *hint = new QLabel(sc ? QStringLiteral("這個場景還沒有訊號源。按右邊「＋ 新增訊號源」或「＋ 加入既有」。")
+		auto *hint = new QLabel(sc ? QStringLiteral("這個場景還沒有訊號源。按下面「＋ 新增訊號源」或「＋ 加入既有」。")
 					   : QStringLiteral("按「＋ 新增訊號源」開始（會自動建立第一個場景）。"));
+		hint->setWordWrap(true);
 		hint->setObjectName(QStringLiteral("hint"));
 		busLayout_->addWidget(hint);
 	}
 	if (nOvl == 0) {
-		auto *hint = new QLabel(QStringLiteral("這個場景還沒有疊加。按右邊「＋ 新增疊加」加入台標、姓名條、跑馬燈或時鐘。"));
+		auto *hint = new QLabel(QStringLiteral("這個場景還沒有疊加。按下面「＋ 新增疊加」加入台標、姓名條、跑馬燈或時鐘。"));
+		hint->setWordWrap(true);
 		hint->setObjectName(QStringLiteral("hint"));
 		ovlLayout_->addWidget(hint);
 	}
@@ -1612,15 +1598,14 @@ void MainWindow::RebuildScenes()
 		const QString key = n <= 12 ? QStringLiteral("F%1  ").arg(n) : QString();
 		auto *it = new QListWidgetItem(key + Q(sc->name));
 		it->setData(Qt::UserRole, Q(sc->uid));
-		it->setSizeHint(QSize(94, 28));
-		it->setTextAlignment(Qt::AlignCenter);
-		it->setToolTip(QStringLiteral("點一下放到預覽並顯示這個場景的內容；右鍵可改名、複製、刪除"));
+		it->setSizeHint(QSize(0, 32));
+		it->setToolTip(QStringLiteral("點一下放到預覽並顯示這個場景的來源，送出後再按一次撤回；右鍵可改名、複製、刪除"));
 		sceneList_->addItem(it);
 	}
 	if (n == 0) {
-		auto *it = new QListWidgetItem(QStringLiteral("按「＋ 新增場景」建立第一個場景"));
+		auto *it = new QListWidgetItem(QStringLiteral("按「＋ 新增場景」"));
 		it->setFlags(Qt::NoItemFlags);
-		it->setSizeHint(QSize(300, 28));
+		it->setSizeHint(QSize(0, 32));
 		sceneList_->addItem(it);
 	}
 	rowSig_.clear();
@@ -1632,7 +1617,14 @@ void MainWindow::RefreshBusState()
 	const Input *pvw = engine_.Preview(), *pgm = engine_.Program();
 	Input *cur = CurrentScene();
 
-	// 場景列：綠＝預覽、紅＝播出；目前場景加上 ▶
+	// 場景清單：綠＝預覽、紅＝播出；目前場景加上 ▶（其他場景留同樣的空位，名稱才會對齊）
+	// 刻意不釋放：程式結束後才清掉 QPixmap 會出問題
+	static const QIcon &currentIcon = *new QIcon(MediaIcon(QStringLiteral("play")));
+	static const QIcon &blankIcon = *new QIcon([] {
+		QPixmap blank(30, 30);
+		blank.fill(Qt::transparent);
+		return blank;
+	}());
 	for (int i = 0; i < sceneList_->count(); i++) {
 		QListWidgetItem *it = sceneList_->item(i);
 		const std::string uid = S(it->data(Qt::UserRole).toString());
@@ -1645,9 +1637,13 @@ void MainWindow::RefreshBusState()
 			bg = QColor(30, 142, 78);
 		it->setBackground(bg);
 		it->setForeground(Qt::white);
+		const bool isCurrent = cur && cur->uid == uid;
 		QFont f = it->font();
-		f.setBold(cur && cur->uid == uid);
+		f.setBold(isCurrent);
 		it->setFont(f);
+		const QIcon &icon = isCurrent ? currentIcon : blankIcon;
+		if (it->icon().cacheKey() != icon.cacheKey())
+			it->setIcon(icon);
 		Input *sc = engine_.FindInput(uid);
 		int n = 0;
 		for (Input *s2 : engine_.Scenes()) {
@@ -1656,12 +1652,12 @@ void MainWindow::RefreshBusState()
 				break;
 		}
 		const QString key = n <= 12 ? QStringLiteral("F%1  ").arg(n) : QString();
-		const QString text = (cur && cur->uid == uid ? QStringLiteral("▶ ") : QString()) + key + (sc ? Q(sc->name) : QString());
+		const QString text = key + (sc ? Q(sc->name) : QString());
 		if (it->text() != text)
 			it->setText(text);
 	}
 
-	// 目前場景的內容有變（新增、移除、改名、換場景）就重建下面兩列
+	// 目前場景的內容有變（新增、移除、改名、換場景）就重建來源清單
 	QString sig = cur ? Q(cur->uid) : QString();
 	const auto layers = engine_.SceneLayers(cur);
 	for (const auto &l : layers)
@@ -1697,9 +1693,9 @@ void MainWindow::RefreshBusState()
 		}
 	}
 	if (live)
-		ovlGroup_->setToolTip(QStringLiteral("這個場景正在播出：開關會立即反映在播出畫面"));
+		busGroup_->setToolTip(QStringLiteral("這個場景正在播出：開關會立即反映在播出畫面"));
 	else
-		ovlGroup_->setToolTip(QString());
+		busGroup_->setToolTip(QString());
 
 	const bool withdraw = engine_.WillWithdraw();
 	cutButton_->setText(withdraw ? QStringLiteral("撤回 CUT") : QStringLiteral("送出 CUT"));
@@ -2621,10 +2617,12 @@ void MainWindow::LoadSettings()
 		restoreGeometry(st.value("window/lockedGeometry").toByteArray());
 		mainSplit_->restoreState(st.value("window/lockedMainSplit").toByteArray());
 		bottomSplit_->restoreState(st.value("window/lockedBottomSplit").toByteArray());
+		rowsSplit_->restoreState(st.value("window/lockedRowsSplit").toByteArray());
 	} else {
 		restoreGeometry(st.value("window/geometry").toByteArray());
 		mainSplit_->restoreState(st.value("window/mainSplit2").toByteArray());
 		bottomSplit_->restoreState(st.value("window/bottomSplit2").toByteArray());
+		rowsSplit_->restoreState(st.value("window/rowsSplit").toByteArray());
 	}
 	replaySeconds_->setValue(st.value("replay/seconds", 20).toInt());
 	replayToPreview_->setChecked(st.value("replay/toPreview", true).toBool());
@@ -2768,7 +2766,7 @@ void MainWindow::ShowUncleanShutdownNotice()
 void MainWindow::SetLayoutLocked(bool locked, bool save)
 {
 	layoutLocked_ = locked;
-	for (QSplitter *sp : {mainSplit_, bottomSplit_}) {
+	for (QSplitter *sp : {mainSplit_, bottomSplit_, rowsSplit_}) {
 		for (int i = 1; i < sp->count(); i++) {
 			QSplitterHandle *hd = sp->handle(i);
 			hd->setEnabled(!locked);
@@ -2788,6 +2786,7 @@ void MainWindow::SetLayoutLocked(bool locked, bool save)
 		st.setValue("window/lockedGeometry", saveGeometry());
 		st.setValue("window/lockedMainSplit", mainSplit_->saveState());
 		st.setValue("window/lockedBottomSplit", bottomSplit_->saveState());
+		st.setValue("window/lockedRowsSplit", rowsSplit_->saveState());
 		blog(LOG_INFO, "Layout locked");
 	}
 }
@@ -2808,6 +2807,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 		QSettings().setValue("window/geometry", saveGeometry());
 		QSettings().setValue("window/mainSplit2", mainSplit_->saveState());
 		QSettings().setValue("window/bottomSplit2", bottomSplit_->saveState());
+		QSettings().setValue("window/rowsSplit", rowsSplit_->saveState());
 	}
 	statsTimer_->stop();
 	saveTimer_->stop();

@@ -53,6 +53,9 @@ QPushButton#take { background: #d7263d; border-color: #d7263d; color: white; fon
 QPushButton#take:hover { background: #e83a51; }
 QPushButton#busButton, QPushButton#ovlButton { font-weight: 600; font-size: 12px; padding: 1px 8px; }
 QListWidget#sceneList { font-size: 12px; }
+QScrollArea#rowScroll { background: #20222b; border: 1px solid #3a3e4c; border-radius: 4px; }
+QWidget#rowInner { background: #20222b; }
+QLabel#rowHead { color: #8a90a0; font-size: 12px; padding: 2px 2px 0 2px; }
 QPushButton#accent { padding: 2px 8px; }
 QPushButton#busButton[state="pvw"], QPushButton#ovlButton[state="pvw"] { background: #1e8e4e; border-color: #2ecc71; color: white; }
 QPushButton#busButton[state="pgm"], QPushButton#ovlButton[state="pgm"] { background: #c0392b; border-color: #ff4d5e; color: white; }
