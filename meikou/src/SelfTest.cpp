@@ -1667,8 +1667,14 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 					obs_data_set_string(ch, "ndi_name", "NOBODY (none)");
 					obs_source_update(nin->source, ch);
 					obs_data_release(ch);
+					// 換來源由接收執行緒處理，忙碌的機器可能超過 1 秒；等到斷開，再確認沒有又連回舊來源
+					QElapsedTimer switchTimer;
+					switchTimer.start();
+					const bool left = waitFor([&] { return !NdiSourceConnected(nin->source); }, 5000);
+					const qint64 leftMs = switchTimer.elapsed();
 					pump(800);
-					rep.Check(QStringLiteral("NDI 訊號源換來源不當機"), !NdiSourceConnected(nin->source));
+					rep.Check(QStringLiteral("NDI 訊號源換來源不當機"), left && !NdiSourceConnected(nin->source),
+						  QStringLiteral("%1 毫秒後離開舊來源").arg(leftMs));
 					engine.RemoveInput(nin->uid);
 				}
 			}
@@ -2987,6 +2993,15 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		EncodeConfig cfg;
 		cfg.encoderId = "obs_x264";
 		cfg.videoKbps = 2000;
+		// 模擬的手機和真的手機一樣用低延遲編碼，編好一格就送出。一般設定要先累積二十格左右才送第一個封包；
+		// Mac 測試機沒有顯示卡，備用影片播放時每秒只畫得出約 2 格，曾經將近 60 秒才送出第一個封包。
+		// 這一段同時改成 10 fps（結束時改回 30），把處理器留給編碼和解碼；要檢查的規則和時限都沒有放寬。
+		cfg.lowLatency = true;
+		std::string fpsErr;
+		// 推流剛停時編碼器可能還在收尾，這時不能換幀率，所以重試
+		auto setFps = [&](int fps) { return waitFor([&] { return engine.ResetVideo(fps, 1, fpsErr); }, 10000); };
+		const bool slowFps = setFps(10);
+		rep.Check(QStringLiteral("切換成 10 fps 測試"), slowFps, slowFps ? QString() : QString::fromStdString(fpsErr));
 		std::string e;
 		auto camPicture = [&] { return cam && obs_source_get_base_width(cam->source) > 0; };
 		const bool up = engine.StartStreaming(cfg, e) && waitFor(camPicture, 20000);
@@ -3011,12 +3026,19 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				  QStringLiteral("設定 8 秒，實際 %1 秒").arg(took / 1000.0, 0, 'f', 1));
 
 			waitFor([&] { return !engine.Streaming(); }, 20000);
-			// 測試機沒有顯示卡，備用影片、編碼、解碼同時跑時，推流要好幾秒才送出第一格（Mac 實測 7～11 秒，
-			// 也遇過 20 秒還沒送出）；這裡只是等模擬的手機連回來，要檢查的「自動切回」仍是 10 秒內
+			// 先等模擬的手機連回來（測試機很慢，最多 60 秒），再檢查畫面回來後 10 秒內自動切回
+			QElapsedTimer backTimer;
+			backTimer.start();
 			const bool again = engine.StartStreaming(cfg, e) && waitFor(camPicture, 60000);
+			const double pictureSec = backTimer.restart() / 1000.0;
 			const bool back = again && waitFor([&] { return !cover.Showing(); }, 10000);
 			rep.Check(QStringLiteral("手機連回來後自動切回直播"), back && engine.Program() == cam,
-				  QString::fromStdString(e));
+				  e.empty() ? QStringLiteral("%1 秒後%2，再過 %3 秒%4")
+						      .arg(pictureSec, 0, 'f', 1)
+						      .arg(again ? QStringLiteral("收到畫面") : QStringLiteral("仍沒有畫面"))
+						      .arg(backTimer.elapsed() / 1000.0, 0, 'f', 1)
+						      .arg(back ? QStringLiteral("切回") : QStringLiteral("沒有切回"))
+					    : QString::fromStdString(e));
 
 			// 備用影片播出中，導播自己切走：以導播為準，而且不會再蓋上去
 			engine.StopStreaming();
@@ -3030,6 +3052,8 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			engine.StopStreaming();
 		waitFor([&] { return !engine.Streaming(); }, 20000);
 		engine.Targets().clear();
+		const bool normalFps = setFps(30);
+		rep.Check(QStringLiteral("改回 30 fps"), normalFps, normalFps ? QString() : QString::fromStdString(fpsErr));
 		bs.enabled = false;
 		cover.SetSettings(bs);
 
