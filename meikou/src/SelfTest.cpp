@@ -476,7 +476,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	conv.height = 1080;
 	conv.range = VIDEO_RANGE_FULL;
 	conv.colorspace = VIDEO_CS_DEFAULT;
-	obs_add_raw_video_callback(&conv, FrameGrab::Callback, &grab);
+	// 每 5 格取一格。每格都轉成 1080p RGBA 再複製，在很慢的測試機要 70 毫秒以上，比一格（33 毫秒）還久；
+	// libobs 會把來不及處理的格數加到佇列最後一格、重複送同一張畫面，越積越多，取樣就停在幾分鐘前的畫面
+	// （m2.147 的 Windows 巡檢因此逾時）。libobs 會在轉換前就跳過不取的格，所以重複的格也不花時間。
+	obs_add_raw_video_callback2(&conv, 5, FrameGrab::Callback, &grab);
 	const bool framesOk = waitFor([&] { return grab.frames > 10; }, 5000);
 	rep.Check(QStringLiteral("輸出畫面持續產生"), framesOk, QStringLiteral("%1 格").arg(grab.frames));
 
