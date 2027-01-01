@@ -1,7 +1,7 @@
 {
-  "_comment": "在 Partner Center 保留名稱後，從「產品管理 → 產品身分識別」(Product identity) 照抄這三個值，大小寫與標點都要一樣。這些是公開資訊，不是密碼。填好之前 CI 只做測試用套件。",
-  "name": "TODO.MeikouLiveStudio",
-  "publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "_comment": "2027-01-01 從 Partner Center 的 Product identity 照抄（Store ID 9NSFBD7T9LVG），大小寫與標點都要一樣，不可以改。這些是公開資訊，不是密碼。",
+  "name": "MeikouLiveStudio.MeikouLiveStudio",
+  "publisher": "CN=DA860540-70ED-4F0A-9C87-8F6D7F1967A2",
   "publisherDisplayName": "Meikou",
   "displayName": "Meikou Live Studio"
 }

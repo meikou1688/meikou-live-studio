@@ -29,7 +29,7 @@ macOS 版不受影響（`IsStoreEdition()` 一律是 false）。
 
 ## 檔案
 
-- `installer/store/identity.json`：Partner Center 的產品身分。**保留名稱後要照抄進來**，沒填之前檔名會標 `TEST`，不能上傳。
+- `installer/store/identity.json`：Partner Center 的產品身分。2027-01-01 已填入正式的值（Store ID `9NSFBD7T9LVG`）。**不可以改**，改了就不能上傳到同一個產品。名稱要在 2027-04-01 前送審，不然會被釋出。
 - `installer/store/AppxManifest.xml`：套件資訊、權限、防火牆規則。
 - `installer/store/make-msix.ps1`：把免安裝版做成 MSIX。
 - `installer/store/test-msix.ps1`：用臨時的測試憑證安裝、從套件啟動跑完整巡檢、移除。
