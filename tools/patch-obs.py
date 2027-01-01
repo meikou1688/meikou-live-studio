@@ -17,6 +17,21 @@ PATCHES = [
         "#define RECONNECT_RETRY_MAX_MSEC (15 * 60 * 1000)",
         "#define RECONNECT_RETRY_MAX_MSEC (10 * 1000)",
     ),
+    # 斷線後要先收掉編碼器才能重連。電腦很忙、收尾超過 2 秒時，OBS 的重連會因為「還在使用中」直接失敗，
+    # 而且沒有人會再試一次：畫面一直顯示重連中，其實永遠接不回來。改成等收尾完成再重連（按停止會馬上結束等待）
+    (
+        "obs-studio/libobs/obs-output.c",
+        """\tif (os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec) == ETIMEDOUT)
+\t\tobs_output_actual_start(output);
+""",
+        """\tint wait = os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec);
+\t/* Meikou: starting fails while the last connection is still shutting down, and nothing would retry */
+\twhile (wait == ETIMEDOUT && !delay_active(output) && active(output) && data_capture_ending(output))
+\t\twait = os_event_timedwait(output->reconnect_stop_event, 20);
+\tif (wait == ETIMEDOUT && !obs_output_actual_start(output))
+\t\tblog(LOG_WARNING, "Output '%s': reconnect could not start", output->context.name);
+""",
+    ),
 
     # ---- 手機攝影機（SRT 監聽）的延遲 ----
     # OBS 的媒體來源連上後要先讀 0.7 秒左右的資料來判斷格式，然後從「第一格」開始用正常速度播，
