@@ -338,7 +338,7 @@ MainWindow::MainWindow(Engine &engine, const QString &projectPath, QWidget *pare
 	// 上：預覽／播出；下：左半場景與訊號源、右半功能分頁（各一半，可拖曳分隔線調整）
 	QWidget *monitorsW = BuildSwitcher();
 	auto *tabs = new QTabWidget;
-	tabs->setMinimumWidth(340);
+	tabs->setMinimumWidth(372); // 推流分頁的勾選框文字要放得下
 	mixer_ = new AudioMixer(engine_);
 	connect(mixer_, &AudioMixer::Changed, this, [this] { ScheduleSave(); });
 	// 每個分頁都能捲動：螢幕較矮時不會被擠扁

@@ -86,6 +86,7 @@ AudioEffectsDialog::AudioEffectsDialog(obs_source_t *source, const QString &name
 		QFormLayout *f = group(fx::Audio::Denoise, QStringLiteral("去掉冷氣、風扇、電流聲這類持續的背景噪音"));
 		denoiseMethod_ = new QComboBox;
 		denoiseMethod_->addItem(QStringLiteral("RNNoise（效果好，建議）"), QStringLiteral("rnnoise"));
+		denoiseMethod_->setMinimumWidth(210); // 最長的選項要放得下
 		denoiseMethod_->addItem(QStringLiteral("Speex（比較省電腦資源）"), QStringLiteral("speex"));
 		obs_data_t *st = fx::Settings(source_, fx::Audio::Denoise);
 		const int idx = denoiseMethod_->findData(QString::fromUtf8(obs_data_get_string(st, "method")));

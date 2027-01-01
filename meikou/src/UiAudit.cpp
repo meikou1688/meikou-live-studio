@@ -476,6 +476,9 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 	{
 		QStringList wrong;
 		const auto scenes = engine.Scenes();
+		std::vector<std::string> colorsBefore;
+		for (Input *sc : scenes)
+			colorsBefore.push_back(sc->buttonColor);
 		auto count = [&](const char *name) { return window->findChildren<QPushButton *>(QString::fromLatin1(name)).size(); };
 		const auto layers = first ? engine.SceneLayers(first).size() : 0;
 		for (int i = 0; i < 40 && !scenes.empty(); i++) {
@@ -491,6 +494,8 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 							 .arg(count("busButton") + count("ovlButton")).arg(layers);
 			}
 		}
+		for (size_t i = 0; i < scenes.size(); i++)
+			scenes[i]->buttonColor = colorsBefore[i];
 		check(QStringLiteral("反覆切換排列、場景、按鍵顏色 40 次"), wrong, QStringLiteral("%1 個場景").arg(scenes.size()));
 	}
 	window->resize(sizeBefore);
