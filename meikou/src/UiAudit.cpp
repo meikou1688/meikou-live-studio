@@ -66,6 +66,19 @@ void Settle(int ms)
 	} while (t.elapsed() < ms);
 }
 
+// 等到已經排隊的動作（放開滑鼠後才換順序、重建清單）都做完，而且新的按鍵都排到定位。
+// 測試機很慢時，光等固定的毫秒數不夠：按鍵還疊在一起就量位置，會拖到錯的那一個
+void Arranged()
+{
+	bool done = false;
+	QTimer::singleShot(0, qApp, [&done] { done = true; }); // 排在前面的都做完才會輪到它
+	while (!done)
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+	for (int i = 0; i < 4; i++) // 巢狀的版面要一層一層往上更新
+		QApplication::sendPostedEvents();
+	Settle(20);
+}
+
 QString Plain(const QString &text)
 {
 	QString t = Qt::mightBeRichText(text) ? QTextDocumentFragment::fromHtml(text).toPlainText() : text;
@@ -569,7 +582,7 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 			}
 			if (alive)
 				mouse(b, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
-			Settle(20);
+			Arranged();
 		};
 		auto edge = [](QPushButton *b, bool after, bool grid) { // 這一格的前緣或後緣
 			QWidget *cell = b->parentWidget()->objectName() == QLatin1String("rowInner") ? b : b->parentWidget(); // 影片包在方塊裡
@@ -582,6 +595,7 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 		};
 		for (const bool grid : {false, true}) {
 			setView(grid);
+			Arranged();
 			const QString view = grid ? QStringLiteral("表格") : QStringLiteral("清單");
 			for (const auto &kind : {std::pair<const char *, const char *>{"sceneButton", "場景"}, {"busButton", "訊號源"}, {"ovlButton", "疊加"}}) {
 				const QString what = view + QString::fromUtf8(kind.second);
@@ -628,7 +642,7 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 			// 跨段：訊號源拖到第一個疊加的前面＝蓋在所有疊加上面；疊加拖到最後一個訊號源後面＝最下層
 			auto layers = [&] { return engine.SceneLayers(first); };
 			window->RebuildBus();
-			Settle(20);
+			Arranged();
 			drag(names("busButton").back(), edge(names("ovlButton").front(), false, grid));
 			const QString up = ids("busButton").front();
 			if (QString::fromStdString(layers().front().uid) != up || layers().front().isOverlay)
@@ -645,7 +659,7 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 				if (it->isOverlay)
 					engine.LayerOrderIn(first, it->id, OBS_ORDER_MOVE_TOP);
 			window->RebuildBus();
-			Settle(20);
+			Arranged();
 		}
 
 		// 右鍵選單：上一層、下一層、最上層、最下層
@@ -674,7 +688,7 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 			timer.start(20);
 			emit b->customContextMenuRequested(b->rect().center());
 			timer.stop();
-			Settle(20);
+			Arranged();
 			if (!seen)
 				wrong << QStringLiteral("右鍵選單沒有「%1」").arg(item);
 			return enabled;
@@ -726,7 +740,7 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 			mouse(b, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
 			mouse(b, QEvent::MouseMove, at + QPoint(2, 1), Qt::NoButton, Qt::LeftButton);
 			mouse(b, QEvent::MouseButtonRelease, at + QPoint(2, 1), Qt::LeftButton, Qt::NoButton);
-			Settle(20);
+			Arranged();
 			if (!engine.Preview() || QString::fromStdString(engine.Preview()->uid) != want)
 				wrong << QStringLiteral("點場景沒有放到預覽");
 			break;

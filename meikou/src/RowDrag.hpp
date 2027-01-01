@@ -85,6 +85,8 @@ private:
 	{
 		if (dragged_ != b) {
 			dragged_ = b;
+			if (QLayout *l = area_->widget()->layout())
+				l->activate(); // 清單剛重建、電腦又很忙時，先把位置排好再算
 			QPixmap shot = b->grab();
 			QPixmap faded(shot.size());
 			faded.setDevicePixelRatio(shot.devicePixelRatio());
