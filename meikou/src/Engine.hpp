@@ -33,6 +33,7 @@ struct Input {
 	bool audioOnly = false;
 	bool isScene = false; // 畫面組合：wrap 裡放多個訊號源圖層（子母畫面、並排等）
 	uint32_t channel = 0;
+	std::string buttonColor; // 使用者自訂的按鍵顏色（#rrggbb），空字串＝預設
 };
 
 // 預覽畫面裡可以直接拖曳、縮放的東西：疊加素材，或預覽畫面裡的圖層
@@ -74,6 +75,7 @@ struct Overlay : GraphicSpec {
 	obs_source_t *t1 = nullptr, *t2 = nullptr, *bar = nullptr;
 	obs_sceneitem_t *pvwItem = nullptr, *pgmItem = nullptr;
 	OverlayState state = OverlayState::Off;
+	std::string buttonColor; // 使用者自訂的按鍵顏色（#rrggbb），空字串＝預設
 };
 
 struct Target {

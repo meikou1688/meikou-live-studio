@@ -1,4 +1,5 @@
 #include "PhoneDialog.hpp"
+#include "DialogFit.hpp"
 #include "Engine.hpp"
 #include "PhoneLink.hpp"
 #include "RemoteAccess.hpp"
@@ -65,6 +66,7 @@ PhoneDialog::PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::str
 {
 	setWindowTitle(QStringLiteral("手機攝影機"));
 	setMinimumWidth(720);
+	new DialogFit(this);
 
 	auto *root = new QVBoxLayout(this);
 	root->setSpacing(12);

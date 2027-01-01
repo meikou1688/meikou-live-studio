@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QPainter>
 #include <QPushButton>
+#include <QRadialGradient>
 #include <QStyle>
 #include <QStyleOptionButton>
 #include <QStylePainter>
@@ -53,9 +54,15 @@ protected:
 		if (lit()) {
 			// 整軌關閉時，靜音、監聽不能按：燈還在但變暗
 			const int a = isEnabled() ? 255 : 110;
-			p.setBrush(QColor(255, 45, 60, a / 3));
-			p.drawEllipse(lamp.adjusted(-2.5, -2.5, 2.5, 2.5));
-			p.setBrush(QColor(255, 45, 60, a));
+			QRadialGradient halo(lamp.center(), kLamp * 0.95); // 光暈
+			halo.setColorAt(0.4, QColor(255, 45, 60, a * 3 / 4));
+			halo.setColorAt(1, QColor(255, 45, 60, 0));
+			p.setBrush(halo);
+			p.drawEllipse(lamp.adjusted(-3.5, -3.5, 3.5, 3.5));
+			QRadialGradient bulb(lamp.center() - QPointF(1.2, 1.4), 4.5);
+			bulb.setColorAt(0, QColor(255, 170, 176, a));
+			bulb.setColorAt(0.6, QColor(255, 45, 60, a));
+			p.setBrush(bulb);
 		} else {
 			p.setBrush(QColor(74, 79, 94));
 		}
