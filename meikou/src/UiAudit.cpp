@@ -28,12 +28,15 @@
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
+#include <QMouseEvent>
+#include <QPointer>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QSizeGrip>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -336,7 +339,9 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 		obs_data_set_int(d, "color", 0xFF804020 + (long long)i * 0x1500);
 		obs_data_set_int(d, "width", 1920);
 		obs_data_set_int(d, "height", 1080);
-		Input *in = engine.AddInput("color_source_v3", sourceNames[i], d);
+		// 其中一個是影片（按鍵下面多一排播放控制，格子比較高），檔案不存在也沒關係
+		obs_data_set_bool(d, "is_local_file", true);
+		Input *in = engine.AddInput(i == 2 ? "ffmpeg_source" : "color_source_v3", sourceNames[i], d);
 		obs_data_release(d);
 		if (!in)
 			continue;
@@ -497,6 +502,235 @@ void RunUiAudit(Engine &engine, MainWindow *window, const QString &shotsDir,
 		for (size_t i = 0; i < scenes.size(); i++)
 			scenes[i]->buttonColor = colorsBefore[i];
 		check(QStringLiteral("反覆切換排列、場景、按鍵顏色 40 次"), wrong, QStringLiteral("%1 個場景").arg(scenes.size()));
+	}
+	// 換順序：用滑鼠拖曳、用右鍵選單。按鍵順序、快捷鍵、實際圖層三者要一直一致
+	if (first) {
+		QStringList wrong;
+		window->resize(1600, 940);
+		window->SelectScene(first->uid);
+		int drags = 0;
+		auto names = [&](const char *name) { // 畫面上的按鍵，依照排列的位置
+			QList<QPushButton *> list;
+			for (QPushButton *b : window->findChildren<QPushButton *>(QString::fromLatin1(name)))
+				list << b;
+			std::stable_sort(list.begin(), list.end(), [&](QPushButton *a, QPushButton *b) {
+				const QPoint pa = a->mapTo(window, QPoint(0, 0)), pb = b->mapTo(window, QPoint(0, 0));
+				return std::abs(pa.y() - pb.y()) > 4 ? pa.y() < pb.y() : pa.x() < pb.x();
+			});
+			return list;
+		};
+		auto id = [](const QPushButton *b) { return b->property("uid").toString(); };
+		auto ids = [&](const char *name) {
+			QStringList out;
+			for (QPushButton *b : names(name))
+				out << id(b);
+			return out;
+		};
+		auto expected = [&](const char *name) { // 引擎裡真正的順序
+			QStringList out;
+			if (QLatin1String(name) == QLatin1String("sceneButton")) {
+				for (Input *sc : engine.Scenes())
+					out << QString::fromStdString(sc->uid);
+			} else {
+				for (const auto &l : engine.SceneLayers(first))
+					if (l.isOverlay == (QLatin1String(name) == QLatin1String("ovlButton")))
+						out << QString::fromStdString(l.uid);
+			}
+			return out;
+		};
+		auto stack = [&] { // 整個場景由上到下，加上顯示或隱藏
+			QStringList out;
+			for (const auto &l : engine.SceneLayers(first))
+				out << QString::fromStdString(l.uid) + (l.visible ? QStringLiteral("+") : QStringLiteral("-"));
+			return out;
+		};
+		auto mouse = [](QWidget *w, QEvent::Type type, const QPoint &global, Qt::MouseButton button, Qt::MouseButtons buttons) {
+			QMouseEvent e(type, w->mapFromGlobal(QPointF(global)), QPointF(global), button, buttons, Qt::NoModifier);
+			QApplication::sendEvent(w, &e);
+		};
+		// 按住 b 拖到 to 再放開；shot 不是空的就在放開前拍一張
+		auto drag = [&](QPushButton *b, const QPoint &to, const QString &shot = QString()) {
+			drags++;
+			QPointer<QPushButton> alive = b;
+			const QPoint from = b->mapToGlobal(QPoint(40, b->height() / 2));
+			mouse(b, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+			for (int i = 1; i <= 4 && alive; i++)
+				mouse(b, QEvent::MouseMove, from + (to - from) * i / 4, Qt::NoButton, Qt::LeftButton);
+			if (!shot.isEmpty() && alive) {
+				Settle(40);
+				bool marker = false;
+				for (QWidget *m : window->findChildren<QWidget *>(QStringLiteral("rowMarker")))
+					marker = marker || m->isVisible();
+				if (!marker)
+					wrong << QStringLiteral("拖曳時沒有顯示會插入的位置");
+				Shot(window, shotsDir, shot);
+			}
+			if (alive)
+				mouse(b, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+			Settle(20);
+		};
+		auto edge = [](QPushButton *b, bool after, bool grid) { // 這一格的前緣或後緣
+			QWidget *cell = b->parentWidget()->objectName() == QLatin1String("rowInner") ? b : b->parentWidget(); // 影片包在方塊裡
+			return cell->mapToGlobal(grid ? QPoint(after ? cell->width() - 6 : 6, cell->height() / 2)
+						      : QPoint(cell->width() / 2, after ? cell->height() - 4 : 4));
+		};
+		auto lampsSame = [&](const std::string &pvw, const QString &when) {
+			if ((engine.Preview() ? engine.Preview()->uid : std::string()) != pvw)
+				wrong << QStringLiteral("%1：拖曳時不小心切換了場景").arg(when);
+		};
+		for (const bool grid : {false, true}) {
+			setView(grid);
+			const QString view = grid ? QStringLiteral("表格") : QStringLiteral("清單");
+			for (const auto &kind : {std::pair<const char *, const char *>{"sceneButton", "場景"}, {"busButton", "訊號源"}, {"ovlButton", "疊加"}}) {
+				const QString what = view + QString::fromUtf8(kind.second);
+				// 往前、往後、移到最前、移到最後、相鄰互換、原地不動
+				const int moves[][3] = {{2, 0, 0}, {0, 2, 1}, {3, 1, 0}, {1, 2, 1}, {1, 3, 1}, {2, 1, 0}, {1, 1, 1}, {1, 2, 0}};
+				for (const auto &mv : moves) {
+					const auto buttons = names(kind.first);
+					if (buttons.size() < 4) {
+						wrong << QStringLiteral("%1：只有 %2 個按鍵").arg(what).arg(buttons.size());
+						break;
+					}
+					const int from = mv[0], target = mv[1];
+					const bool after = mv[2] != 0;
+					for (QPushButton *b : {buttons[from], buttons[target]})
+						for (QWidget *p = b->parentWidget(); p; p = p->parentWidget())
+							if (auto *sa = qobject_cast<QScrollArea *>(p))
+								sa->ensureWidgetVisible(b, 0, 30);
+					QStringList want = ids(kind.first);
+					const QString moved = want.takeAt(from);
+					int at = target + (after ? 1 : 0);
+					if (at > from)
+						at--;
+					want.insert(at, moved);
+					const std::string pvw = engine.Preview() ? engine.Preview()->uid : std::string();
+					QStringList visible = stack();
+					visible.sort();
+					drag(buttons[from], edge(buttons[target], after, grid),
+					     &mv == &moves[0] ? QStringLiteral("audit-drag-%1-%2").arg(QString::fromLatin1(kind.first)).arg(grid) : QString());
+					QStringList visibleAfter = stack();
+					visibleAfter.sort();
+					if (ids(kind.first) != want || expected(kind.first) != want)
+						wrong << QStringLiteral("%1：第 %2 個拖到第 %3 個%4，順序不對").arg(what).arg(from + 1).arg(target + 1)
+								 .arg(after ? QStringLiteral("後面") : QStringLiteral("前面"));
+					if (visible != visibleAfter)
+						wrong << QStringLiteral("%1：拖曳時不小心改了顯示或隱藏").arg(what);
+					lampsSame(pvw, what);
+				}
+				// 拖到區塊外面放開＝取消
+				const QStringList before = ids(kind.first);
+				drag(names(kind.first)[0], window->mapToGlobal(QPoint(window->width() / 2, 60)));
+				if (ids(kind.first) != before || expected(kind.first) != before)
+					wrong << QStringLiteral("%1：拖到外面放開，順序卻變了").arg(what);
+			}
+			// 跨段：訊號源拖到第一個疊加的前面＝蓋在所有疊加上面；疊加拖到最後一個訊號源後面＝最下層
+			auto layers = [&] { return engine.SceneLayers(first); };
+			window->RebuildBus();
+			Settle(20);
+			drag(names("busButton").back(), edge(names("ovlButton").front(), false, grid));
+			const QString up = ids("busButton").front();
+			if (QString::fromStdString(layers().front().uid) != up || layers().front().isOverlay)
+				wrong << QStringLiteral("%1：訊號源拖到疊加上面，沒有變成最上層").arg(view);
+			drag(names("ovlButton").back(), edge(names("busButton").back(), true, grid));
+			if (!layers().back().isOverlay)
+				wrong << QStringLiteral("%1：疊加拖到訊號源下面，沒有變成最下層").arg(view);
+			Shot(window, shotsDir, QStringLiteral("audit-layers-%1").arg(grid));
+			if (ids("busButton") != expected("busButton") || ids("ovlButton") != expected("ovlButton"))
+				wrong << QStringLiteral("%1：跨段拖曳後清單和實際圖層不同").arg(view);
+			// 還原成疊加在上、訊號源在下
+			const auto now = layers();
+			for (auto it = now.rbegin(); it != now.rend(); ++it)
+				if (it->isOverlay)
+					engine.LayerOrderIn(first, it->id, OBS_ORDER_MOVE_TOP);
+			window->RebuildBus();
+			Settle(20);
+		}
+
+		// 右鍵選單：上一層、下一層、最上層、最下層
+		auto choose = [&](QPushButton *b, const QString &item) {
+			bool enabled = false, seen = false;
+			QTimer timer;
+			QObject::connect(&timer, &QTimer::timeout, window, [&] {
+				auto *m = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!m)
+					return;
+				timer.stop();
+				for (QAction *a : m->actions()) {
+					if (a->text() != item)
+						continue;
+					seen = true;
+					enabled = a->isEnabled();
+					if (enabled) {
+						m->setActiveAction(a);
+						QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+						QApplication::sendEvent(m, &press);
+						return;
+					}
+				}
+				m->close();
+			});
+			timer.start(20);
+			emit b->customContextMenuRequested(b->rect().center());
+			timer.stop();
+			Settle(20);
+			if (!seen)
+				wrong << QStringLiteral("右鍵選單沒有「%1」").arg(item);
+			return enabled;
+		};
+		for (const auto &kind : {std::pair<const char *, const char *>{"sceneButton", "場景"}, {"busButton", "訊號源"}, {"ovlButton", "疊加"}}) {
+			const QString what = QString::fromUtf8(kind.second);
+			struct Step {
+				const char *item;
+				int from, to; // -1＝最後一個
+			};
+			for (const Step &s : {Step{"上一層", 2, 1}, {"下一層", 0, 1}, {"移到最下層", 1, -1}, {"移到最上層", 2, 0}, {"上一層", 1, 0}}) {
+				const QString item = QString::fromUtf8(s.item);
+				QStringList want = ids(kind.first);
+				const QString moved = want.takeAt(s.from);
+				want.insert(s.to < 0 ? want.size() : s.to, moved);
+				if (!choose(names(kind.first)[s.from], item))
+					wrong << QStringLiteral("%1右鍵「%2」不能按").arg(what, item);
+				if (ids(kind.first) != want || expected(kind.first) != want)
+					wrong << QStringLiteral("%1右鍵「%2」後順序不對").arg(what, item);
+			}
+		}
+		if (choose(names("sceneButton").front(), QStringLiteral("上一層")) || choose(names("sceneButton").back(), QStringLiteral("下一層")))
+			wrong << QStringLiteral("場景已經在兩端，還能再往外移");
+		// 訊號源已經是第一個，但疊加還在上面：再按上一層要跨過疊加，一直到真正的最上層
+		for (int i = 0; i < 10 && choose(names("busButton").front(), QStringLiteral("上一層")); i++)
+			;
+		if (engine.SceneLayers(first).front().isOverlay)
+			wrong << QStringLiteral("訊號源一直按上一層，到不了最上層");
+
+		// 換過順序之後，F1 到 F3 仍然對應畫面上的第 1 到第 3 個場景
+		const auto scenesNow = names("sceneButton");
+		for (int i = 0; i < 3 && i < scenesNow.size(); i++) {
+			const QString want = id(scenesNow[i]);
+			if (QString::fromStdString(engine.Program() ? engine.Program()->uid : std::string()) == want)
+				continue; // 播出中的場景只選取，不會進預覽
+			for (QShortcut *sc : window->findChildren<QShortcut *>())
+				if (sc->key() == QKeySequence(Qt::Key_F1 + i))
+					emit sc->activated();
+			if (!engine.Preview() || QString::fromStdString(engine.Preview()->uid) != want)
+				wrong << QStringLiteral("F%1 沒有對應到第 %1 個場景").arg(i + 1);
+		}
+		// 一般的點擊（手稍微抖一下）仍然是點擊
+		window->SelectScene(first->uid);
+		for (QPushButton *b : names("sceneButton")) {
+			if (id(b) == QString::fromStdString(first->uid) || (engine.Program() && id(b) == QString::fromStdString(engine.Program()->uid)))
+				continue;
+			const QString want = id(b);
+			const QPoint at = b->mapToGlobal(QPoint(40, 15));
+			mouse(b, QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+			mouse(b, QEvent::MouseMove, at + QPoint(2, 1), Qt::NoButton, Qt::LeftButton);
+			mouse(b, QEvent::MouseButtonRelease, at + QPoint(2, 1), Qt::LeftButton, Qt::NoButton);
+			Settle(20);
+			if (!engine.Preview() || QString::fromStdString(engine.Preview()->uid) != want)
+				wrong << QStringLiteral("點場景沒有放到預覽");
+			break;
+		}
+		window->SelectScene(first->uid);
+		check(QStringLiteral("拖曳與右鍵換順序：場景、訊號源、疊加（清單與表格），編號與實際圖層一致"), wrong, QStringLiteral("拖曳 %1 次").arg(drags));
 	}
 	window->resize(sizeBefore);
 	setView(gridBefore);

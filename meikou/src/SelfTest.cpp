@@ -790,6 +790,22 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		pump(1500);
 		const QColor pipMid = grab.Average(bx0, by0, bx1, by1);
 		pump(2200);
+		{
+			// 播出中換圖層：藍色往下一層就被紅色蓋住，往上一層再出現（看真正播出去的畫面）
+			const auto ls = engine.SceneLayers(sceneR);
+			bool ok = ls.size() == 2;
+			QColor under, over;
+			if (ok) {
+				ok = !engine.LayerStep(sceneR, ls[0].id, true) && !engine.LayerStep(sceneR, ls[1].id, false); // 已經在兩端
+				ok = engine.LayerStep(sceneR, ls[0].id, false) && ok;
+				under = waitColor(bx0, by0, bx1, by1, 255, 0, 0, 60);
+				ok = engine.LayerMoveBetween(sceneR, ls[0].id, 0, ls[1].id) && ok;
+				over = waitColor(bx0, by0, bx1, by1, 0, 0, 255, 60);
+				ok = ok && Near(under, 255, 0, 0) && Near(over, 0, 0, 255);
+			}
+			rep.Check(QStringLiteral("播出中換圖層：下一層被蓋住、上一層蓋回來"), ok,
+				  QStringLiteral("下一層 %1、上一層 %2").arg(Rgb(under), Rgb(over)));
+		}
 		engine.SetTransitionDuration(400);
 		blog(LOG_INFO, "[selftest] fade colors: card %s in %s out %s; color layer %s", Rgb(full).toUtf8().constData(),
 		     Rgb(midIn).toUtf8().constData(), Rgb(midOut).toUtf8().constData(), Rgb(pipMid).toUtf8().constData());
@@ -3142,8 +3158,18 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	// 模擬「關閉後再開啟」：存檔 → 清空所有訊號源與疊加 → 讀回 → 內容要完全一樣
 	rep.Section(QStringLiteral("專案重新開啟"));
 	{
+		if (!engine.Scenes().empty())
+			engine.MoveScene(engine.Scenes().back()->uid, 0);
 		const std::string saved = engine.SaveProjectJson();
 		const QString before = NormalizedProject(saved);
+		// 場景的順序（編號與 F1–F12）也要記住：先把最後一個場景搬到最前面再存檔，才看得出來
+		auto sceneOrder = [&engine] {
+			QStringList names;
+			for (Input *sc : engine.Scenes())
+				names << QString::fromStdString(sc->uid);
+			return names;
+		};
+		const QStringList orderBefore = sceneOrder();
 		const int scenesBefore = (int)engine.Scenes().size();
 		const int overlaysBefore = (int)engine.Overlays().size();
 		std::vector<std::string> ovUids, inUids;
@@ -3165,6 +3191,8 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		engine.LoadProjectJson(saved);
 		pump(800);
 		const QString after = NormalizedProject(engine.SaveProjectJson());
+		rep.Check(QStringLiteral("讀回後場景的順序一樣"), sceneOrder() == orderBefore && orderBefore.size() > 1,
+			  QStringLiteral("%1 個場景").arg(orderBefore.size()));
 		Input *deskAfter = nullptr;
 		for (const auto &in : engine.Inputs())
 			if (in->audioOnly && in->name == "桌面音訊")

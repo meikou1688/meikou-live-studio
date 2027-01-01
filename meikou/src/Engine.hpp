@@ -173,6 +173,13 @@ public:
 	bool LayerVisible(Input *scene, int64_t layerId) const;
 	obs_sceneitem_t *AddSourceToScene(Input *scene, Input *src);
 	void LayerOrderIn(Input *scene, int64_t layerId, obs_order_movement movement);
+	// 上一層／下一層：清單裡同一類（訊號源或疊加）的下一格；已經是同類的第一個／最後一個時，跨過一層另一類。
+	// 一定會看得到變化；已經在最上層／最下層時回傳 false
+	bool LayerStep(Input *scene, int64_t layerId, bool up);
+	// 放到 aboveId 的下面、belowId 的上面（0＝沒有），移動的距離最短；位置沒變回傳 false
+	bool LayerMoveBetween(Input *scene, int64_t layerId, int64_t aboveId, int64_t belowId);
+	// 場景換到第 index 個（從 0 開始，不算自己）；位置沒變回傳 false
+	bool MoveScene(const std::string &uid, int index);
 	void LayerResetIn(Input *scene, int64_t layerId); // 訊號源＝填滿畫面；疊加＝回到預設位置
 	void LayerRemoveIn(Input *scene, int64_t layerId);
 	Overlay *OverlayBySource(obs_source_t *source) const;
