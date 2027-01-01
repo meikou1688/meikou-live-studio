@@ -45,6 +45,10 @@ target_sources(
     src/OverlayDialog.hpp
     src/SelfTest.cpp
     src/SelfTest.hpp
+    src/UiAudit.cpp
+    src/DialogFit.hpp
+    src/ButtonStyle.hpp
+    src/UiAudit.hpp
     src/FlowLayout.cpp
     src/FlowLayout.hpp
     src/MediaControl.hpp

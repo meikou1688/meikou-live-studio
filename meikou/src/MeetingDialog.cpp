@@ -7,12 +7,17 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QTabWidget>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace meikou {
 
@@ -85,8 +90,20 @@ MeetingDialog::MeetingDialog(Hooks hooks, QWidget *parent) : QDialog(parent), ho
 	setObjectName(QStringLiteral("meetingDialog"));
 	setWindowTitle(QStringLiteral("會議模式：把播出畫面帶進 Zoom、Meet、WebEx、Teams"));
 	setAttribute(Qt::WA_DeleteOnClose);
-	resize(620, 700);
-	auto *v = new QVBoxLayout(this);
+	// 內容可以捲動：筆電小螢幕也看得完整，縮小視窗時文字不會被壓扁
+	auto *outer = new QVBoxLayout(this);
+	auto *scroll = new QScrollArea;
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	auto *page = new QWidget;
+	auto *v = new QVBoxLayout(page);
+	v->setContentsMargins(0, 0, 6, 0);
+	scroll->setWidget(page);
+	outer->addWidget(scroll, 1);
+	setMinimumSize(560, 360);
+	const QScreen *sc = parent ? parent->screen() : QGuiApplication::primaryScreen();
+	resize(640, std::min(700, sc ? sc->availableGeometry().height() - 60 : 640));
 	v->addWidget(Text(QStringLiteral(
 		"<b>做法：</b>Meikou 用 NDI 把播出畫面與聲音送出 → NDI 官方免費的 NDI Tools 把它變成電腦裡的攝影機與麥克風 → "
 		"在會議軟體裡選「NDI Video」。照下面三個步驟做，打 ✔ 就完成。")));
@@ -216,6 +233,11 @@ MeetingDialog::MeetingDialog(Hooks hooks, QWidget *parent) : QDialog(parent), ho
 					 "2. 麥克風：%1；「雜訊抑制」建議選「低」或「關閉」。")
 				      .arg(mic)),
 		     QStringLiteral("Teams"));
+	for (int i = 0; i < tabs->count(); i++)
+		if (auto *l = qobject_cast<QLabel *>(tabs->widget(i))) {
+			l->setMargin(8);
+			l->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+		}
 	v3->addWidget(tabs);
 	v->addWidget(g3);
 
@@ -240,7 +262,7 @@ MeetingDialog::MeetingDialog(Hooks hooks, QWidget *parent) : QDialog(parent), ho
 	auto *rc = new QHBoxLayout;
 	rc->addStretch(1);
 	rc->addWidget(close);
-	v->addLayout(rc);
+	outer->addLayout(rc);
 
 	Refresh();
 }

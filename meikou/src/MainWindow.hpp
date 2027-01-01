@@ -4,6 +4,8 @@
 #include "Updater.hpp"
 
 #include <QMainWindow>
+
+#include <functional>
 #include <QPointer>
 
 #include <vector>
@@ -14,6 +16,7 @@ class QGroupBox;
 class QSplitter;
 class QComboBox;
 class QGridLayout;
+class QMenu;
 class QHBoxLayout;
 class QLabel;
 class QLayout;
@@ -37,6 +40,9 @@ class BackupCover;
 
 class MainWindow : public QMainWindow {
 	Q_OBJECT
+	// 介面檢查（UiAudit）要打開每個視窗、模擬最長的文字
+	friend void RunUiAudit(Engine &, MainWindow *, const QString &,
+			       const std::function<void(const QString &, bool, const QString &)> &);
 
 public:
 	MainWindow(Engine &engine, const QString &projectPath, QWidget *parent = nullptr);
@@ -50,6 +56,7 @@ public:
 
 protected:
 	void closeEvent(QCloseEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
 
 private:
 	QWidget *BuildTopBar();
@@ -80,7 +87,13 @@ private:
 	void SelectScene(const std::string &uid);
 	void ToggleLayer(int64_t layerId);
 	void ShowLayerMenu(QWidget *anchor, const QPoint &pos, const LayerInfo &layer);
+	void ShowSceneMenu(QWidget *anchor, const QPoint &pos, const std::string &uid);
 	void RebuildRows();
+	QWidget *BuildViewSwitch(bool scenes); // 清單／表格切換鈕
+	void SetGridView(bool scenes, bool grid);
+	void AddColorMenu(QMenu &menu, const std::string &uid); // 右鍵「按鍵顏色」
+	void SetButtonColor(const std::string &uid, const std::string &color);
+	std::string ButtonColor(const std::string &uid);
 	static bool IsMediaInput(const Input *in);
 	void RefreshMediaLabels();
 	void RemoveSource(const std::string &uid);
@@ -115,6 +128,7 @@ private:
 	EncodeConfig CurrentEncodeConfig() const;
 	void OnOutputEvent(int index, const QString &kind, const QString &message);
 	void UpdateStats();
+	void FitTopBar(); // 視窗窄時頂列自動用短的文字，不會把視窗撐寬
 	void ApplyFps();
 
 	void ScheduleSave();
@@ -127,8 +141,10 @@ private:
 
 	Display *pvwDisplay_ = nullptr;
 	Display *pgmDisplay_ = nullptr;
-	QLayout *busLayout_ = nullptr; // 來源清單：上段訊號源、下段疊加
-	QLayout *ovlLayout_ = nullptr;
+	QGridLayout *sceneLayout_ = nullptr;
+	QGridLayout *busLayout_ = nullptr; // 來源清單：上段訊號源、下段疊加
+	QGridLayout *ovlLayout_ = nullptr;
+	bool sceneGrid_ = false, sourceGrid_ = false; // 表格排列（兩欄，左到右再往下）；否則一列一項
 	QGroupBox *busGroup_ = nullptr;
 	QWidget *rowsPanel_ = nullptr; // 下方左半：場景｜來源
 	QSplitter *rowsSplit_ = nullptr;
@@ -147,7 +163,6 @@ private:
 	QPushButton *autoButton_ = nullptr;
 
 	QListWidget *sourceList_ = nullptr;
-	QListWidget *sceneList_ = nullptr;
 	QListWidget *overlayList_ = nullptr;
 	AudioMixer *mixer_ = nullptr;
 
@@ -188,6 +203,10 @@ private:
 	QLabel *liveLabel_ = nullptr;
 	QLabel *recLabel_ = nullptr;
 	QLabel *statsLabel_ = nullptr;
+	QWidget *topBar_ = nullptr;
+	// 頂列會變長的文字：{完整, 精簡}
+	QString statsText_[2], recText_[2], phoneText_[2], updateText_[2];
+	QString topBarSig_;
 	QLabel *clockLabel_ = nullptr;
 	QPushButton *updateBtn_ = nullptr; // 查到新版時出現在頂列
 	QPushButton *phoneBtn_ = nullptr;  // 手機攝影機：QR Code 與連線狀態

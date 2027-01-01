@@ -1,4 +1,5 @@
 #include "OverlayDialog.hpp"
+#include "ButtonStyle.hpp"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -62,7 +63,7 @@ OverlayDialog::OverlayDialog(const GraphicSpec &spec, const QString &name, QWidg
 	auto *form = new QFormLayout;
 	form_ = form;
 	left->addLayout(form);
-	root->addLayout(left, 0);
+	root->addLayout(left, 1);
 
 	name_ = new QLineEdit(name);
 	form->addRow(QStringLiteral("按鈕名稱"), name_);
@@ -208,7 +209,7 @@ OverlayDialog::OverlayDialog(const GraphicSpec &spec, const QString &name, QWidg
 			b->setCursor(Qt::PointingHandCursor);
 			b->setToolTip(QStringLiteral("套用「%1」配色").arg(Q(pal.name)));
 			const QColor pc = QColor::fromRgba(pal.primary), dc = QColor::fromRgba(pal.dark);
-			b->setStyleSheet(QStringLiteral("QPushButton{color:white; font-size:11px; font-weight:bold; border:1px solid #444;"
+			b->setStyleSheet(QStringLiteral("QPushButton{color:white; font-size:11px; font-weight:bold; border:1px solid #444; border-top-color:#9aa1b6; border-bottom-color:#08090c;"
 							"border-radius:5px; background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
 							"stop:0 %1, stop:0.62 %1, stop:0.63 %2, stop:1 %2);}"
 							"QPushButton:hover{border:2px solid #81D8D0;}")
@@ -269,8 +270,8 @@ OverlayDialog::OverlayDialog(const GraphicSpec &spec, const QString &name, QWidg
 	preview_ = new QLabel;
 	preview_->setFixedSize(560, 315);
 	preview_->setAlignment(Qt::AlignCenter);
-	pl->addWidget(preview_);
-	root->addWidget(pg, 1);
+	pl->addWidget(preview_, 0, Qt::AlignCenter);
+	root->addWidget(pg);
 
 	// 任何欄位改變就更新預覽
 	auto refresh = [this] { UpdatePreview(); };
@@ -341,8 +342,7 @@ void OverlayDialog::UpdateColorButtons()
 			return;
 		const QColor c = QColor::fromRgba(argb);
 		b->setText(label);
-		b->setStyleSheet(QStringLiteral("background:%1; color:%2; border:1px solid #555; min-width:70px;")
-					 .arg(c.name(), c.lightness() > 140 ? QStringLiteral("#000") : QStringLiteral("#fff")));
+		b->setStyleSheet(SwatchStyle(c));
 	};
 	paint(c1_, spec_.color, QStringLiteral("主色"));
 	paint(c2_, spec_.color2, QStringLiteral("輔色"));
