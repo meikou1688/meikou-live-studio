@@ -1,6 +1,7 @@
 #include "Updater.hpp"
 
 #include "Log.hpp"
+#include "StoreEdition.hpp"
 #include "Tailnet.hpp"
 
 #include <QApplication>
@@ -313,14 +314,17 @@ void ShowAboutDialog(QWidget *parent)
 	box.setTextFormat(Qt::RichText);
 	box.setText(QStringLiteral("<h3>Meikou Live Studio</h3>"
 				   "<p>創作者：Meikou</p>"
-				   "<p>版本 %1<br>OBS 核心 %2<br>%3 %4</p>"
+				   "<p>版本 %1%6<br>OBS 核心 %2<br>%3 %4</p>"
 				   "<p>免費、開放原始碼（GPL-2.0-or-later）。本程式以 OBS Studio 的 libobs 為核心，"
 				   "不是 OBS 官方產品。</p>"
 				   "<p>NDI® 是 Vizrt NDI AB 的註冊商標，<a href=\"https://ndi.video/\">ndi.video</a>。"
 				   "NDI 功能使用使用者自行安裝的 NDI Runtime。</p>"
-				   "<p><a href=\"%5\">%5</a></p>")
+				   "<p>原始碼：<a href=\"%5\">%5</a><br>"
+				   "<a href=\"%5/blob/main/LICENSE\">授權條款</a>　"
+				   "<a href=\"%5/blob/main/PRIVACY.md\">隱私權政策</a></p>")
 			    .arg(Ver(), QString::fromUtf8(obs_get_version_string()), QSysInfo::prettyProductName(),
-				 QSysInfo::currentCpuArchitecture(), QString::fromLatin1(kRepoUrl)));
+				 QSysInfo::currentCpuArchitecture(), QString::fromLatin1(kRepoUrl),
+				 IsStoreEdition() ? QStringLiteral("（Microsoft Store 版）") : QString()));
 	box.exec();
 }
 
@@ -359,7 +363,8 @@ QString ExportProblemReport(const QString &configDir, QString &error, const QStr
 	QFile info(QDir(dir).filePath(QStringLiteral("系統資訊.txt")));
 	if (info.open(QIODevice::WriteOnly | QIODevice::Text)) {
 		QString t;
-		t += QStringLiteral("Meikou Live Studio %1\n").arg(Ver());
+		t += QStringLiteral("Meikou Live Studio %1%2\n")
+			     .arg(Ver(), IsStoreEdition() ? QStringLiteral("（Microsoft Store 版）") : QString());
 		t += QStringLiteral("OBS 核心 %1\n").arg(QString::fromUtf8(obs_get_version_string()));
 		t += QStringLiteral("作業系統 %1（%2）\n").arg(QSysInfo::prettyProductName(), QSysInfo::kernelVersion());
 		t += QStringLiteral("CPU 架構 %1\n").arg(QSysInfo::currentCpuArchitecture());

@@ -4,6 +4,23 @@
 
 Meikou Live Studio 不收集、不上傳任何使用資料或個人資料，沒有廣告，也沒有使用統計（telemetry）。程式只在你使用下列功能時連線，每一項都可以不用或關閉。
 
+最後更新 Last updated：2027-01-01。適用 Windows（含 Microsoft Store 版）與 macOS 版。
+
+**English summary.** Meikou Live Studio does not collect, sell or share personal information, and has no ads, accounts or telemetry. Camera, microphone, screen and audio are processed only on your computer; they leave it only when you start a stream, NDI output or virtual camera, and only to the destination you chose. Stream keys, settings and logs stay on your computer and are never sent to us. You can delete them at any time (see below), and uninstalling the Microsoft Store edition removes them. The table below lists every network connection the program can make and how to turn it off.
+
+## Camera, microphone and screen（攝影機、麥克風與螢幕）
+
+- 程式會使用你選擇的攝影機、麥克風、系統聲音、螢幕或視窗，用來導播、錄影與直播。
+- 畫面與聲音只在你的電腦處理。只有你按「開始推流」、開啟 NDI 輸出或虛擬攝影機時，才會送到你指定的地方；錄影檔存在你電腦的「影片」資料夾。
+- 我們（開發者）收不到、也看不到這些畫面與聲音。
+
+## Microsoft Store edition（Microsoft Store 版的差別）
+
+- 由 Microsoft Store 更新：不會連到 GitHub 檢查或下載更新。
+- 不會下載 yt-dlp 與 Deno，也不能播放 YouTube、Facebook 等網頁網址。
+- 不含虛擬攝影機。
+- 從 Microsoft Store 下載、更新與評論時，適用 [Microsoft 隱私權聲明](https://privacy.microsoft.com/privacystatement)。
+
 ## Network connections the program can make（程式可能的連線）
 
 | 功能 Feature | 連到哪裡 Where | 什麼時候 When | 怎麼關閉 How to turn off |
@@ -24,6 +41,9 @@ Meikou Live Studio 不收集、不上傳任何使用資料或個人資料，沒�
 - 專案設定、串流金鑰、紀錄檔都只存在你的電腦（Windows：`%APPDATA%\Meikou\Meikou Live Studio`；macOS：`~/Library/Application Support/Meikou/Meikou Live Studio`）。
 - 串流金鑰不會寫進專案匯出檔，紀錄檔裡也會遮蔽。
 - 「匯出問題報告」只會把最近的紀錄檔與系統資訊存成檔案放到桌面，不會自動上傳；要不要傳給別人由你決定。
+
+- Microsoft Store 版的資料放在套件自己的資料夾（`%LOCALAPPDATA%\Packages\` 底下），解除安裝時 Windows 會一起刪除；錄影檔與匯出的問題報告會留下。
+- 刪除資料：關閉程式後刪掉上面的資料夾，專案、串流金鑰與紀錄檔就全部清除。
 
 ## Third-party services（第三方服務）
 

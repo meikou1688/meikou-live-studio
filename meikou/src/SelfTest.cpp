@@ -2,6 +2,7 @@
 // 不開主畫面也能逐項檢查引擎功能，最後再開主視窗截圖。結果寫成 JSON，結束代碼＝失敗項目數。
 #include "SelfTest.hpp"
 #include "Display.hpp"
+#include "StoreEdition.hpp"
 #include "Updater.hpp"
 #include "NetMedia.hpp"
 #include "MediaControl.hpp"
@@ -1538,7 +1539,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	{
 		const bool required = qEnvironmentVariableIntValue("MEIKOU_REQUIRE_VCAM") == 1;
 		const bool sup = vcam::Supported();
-		rep.Check(QStringLiteral("內建虛擬攝影機元件（Meikou Virtual Camera）"), sup,
+		if (IsStoreEdition())
+			rep.Check(QStringLiteral("商店版：沒有虛擬攝影機元件（會議模式用 NDI）"), !sup);
+		else
+			rep.Check(QStringLiteral("內建虛擬攝影機元件（Meikou Virtual Camera）"), sup,
 			  QString::fromStdString(vcam::ModulePath()), !required);
 		if (sup) {
 			std::string ie;
@@ -1699,7 +1703,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		tt.start();
 		QString terr;
 		const bool tools = InstallToolsSync(terr);
-		rep.Check(QStringLiteral("下載解析工具 yt-dlp＋Deno 並核對 SHA-256"), tools && ToolsReady(),
+		if (IsStoreEdition())
+			rep.Check(QStringLiteral("商店版：不下載 yt-dlp／Deno，會說明原因"), !tools && !ToolsReady() && !terr.isEmpty(), terr);
+		else
+			rep.Check(QStringLiteral("下載解析工具 yt-dlp＋Deno 並核對 SHA-256"), tools && ToolsReady(),
 			  tools ? QStringLiteral("%1 秒").arg(tt.elapsed() / 1000.0, 0, 'f', 1) : terr);
 		if (tools) {
 			ResolvedMedia m;
@@ -1987,12 +1994,12 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				QStringList items;
 				for (QAction *act : b->menu()->actions())
 					items << act->text();
-				helpOk = items.contains(QStringLiteral("更新歷程…")) && items.contains(QStringLiteral("檢查更新…")) &&
+				helpOk = items.contains(QStringLiteral("更新歷程…")) && items.contains(QStringLiteral("檢查更新…")) != IsStoreEdition() &&
 					 items.contains(QStringLiteral("匯出問題報告…"));
 			}
 		}
 		rep.Check(QStringLiteral("說明選單（更新歷程、檢查更新、問題報告）"), helpOk);
-		{
+		if (!IsStoreEdition()) { // 商店版由 Microsoft Store 更新，沒有這個視窗
 			auto *ud = new UpdateDialog(window, false);
 			ud->StartCheck();
 			waitFor([&] { return !ud->findChild<QProcess *>(); }, 30000);
@@ -2987,7 +2994,7 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		cfg.encoderId = "obs_x264";
 		cfg.videoKbps = 2000;
 		// 模擬的手機和真的手機一樣用低延遲編碼，編好一格就送出。一般設定要先累積二十格左右才送第一個封包；
-		// 測試機沒有顯示卡，畫面全靠處理器畫，備用影片一播編碼器就搶不到處理器，曾經 60 秒都送不出來。
+		// Mac 測試機沒有顯示卡，備用影片播放時每秒只畫得出約 2 格，曾經將近 60 秒才送出第一個封包。
 		// 這一段同時改成 10 fps（結束時改回 30），把處理器留給編碼和解碼；要檢查的規則和時限都沒有放寬。
 		cfg.lowLatency = true;
 		std::string fpsErr;
@@ -3119,6 +3126,7 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 
 	QJsonObject root;
 	root["app_version"] = QString::fromUtf8(MEIKOU_VERSION);
+	root["store"] = IsStoreEdition(); // true＝從 MSIX 套件啟動（Microsoft Store 版）
 	root["platform"] = QSysInfo::prettyProductName() + QStringLiteral(" ") + QSysInfo::currentCpuArchitecture();
 	root["seconds"] = clock.elapsed() / 1000.0;
 	root["passed"] = rep.passed;

@@ -1,4 +1,5 @@
 #include "NetMedia.hpp"
+#include "StoreEdition.hpp"
 
 #include "Updater.hpp"
 
@@ -208,6 +209,16 @@ bool IsPageUrl(const QString &url)
 }
 
 namespace {
+// 商店版不下載執行檔（Microsoft Store 政策 10.2.2），所以不能解析 YouTube 等網頁網址
+bool BlockedInStore(QString &error)
+{
+	if (!IsStoreEdition())
+		return false;
+	error = QStringLiteral("Microsoft Store 版不支援 YouTube、Facebook 等網頁網址。\n"
+			       "請改貼 rtmp://、srt://、rtsp://、.m3u8 串流網址，或用「視窗擷取」擷取瀏覽器。");
+	return true;
+}
+
 void Touch(const QString &path)
 {
 	QFile f(path);
@@ -218,6 +229,8 @@ void Touch(const QString &path)
 
 bool InstallToolsSync(QString &error, std::function<void(const QString &)> progress)
 {
+	if (BlockedInStore(error))
+		return false;
 	auto say = [&](const QString &t) {
 		if (progress)
 			progress(t);
@@ -324,6 +337,8 @@ void RefreshToolsIfStale()
 
 bool ResolveSync(const QString &pageUrl, ResolvedMedia &out, QString &error, int timeoutMs)
 {
+	if (BlockedInStore(error))
+		return false;
 	if (!ToolsReady() && !InstallToolsSync(error))
 		return false;
 	RefreshToolsIfStale();
@@ -372,6 +387,8 @@ template<typename F> void RunInThreadWithDialog(QWidget *parent, const QString &
 
 bool ResolveWithUi(QWidget *parent, const QString &pageUrl, ResolvedMedia &out, QString &error)
 {
+	if (BlockedInStore(error))
+		return false;
 	if (!ToolsReady()) {
 		const auto r = QMessageBox::question(
 			parent, QStringLiteral("網路影片"),
