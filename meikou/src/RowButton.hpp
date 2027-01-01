@@ -1,13 +1,17 @@
 #pragma once
 
+#include <QApplication>
 #include <QColor>
+#include <QContextMenuEvent>
 #include <QLinearGradient>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
 #include <QPushButton>
 
 #include <algorithm>
+#include <functional>
 
 namespace meikou {
 
@@ -40,8 +44,63 @@ public:
 		color_ = c;
 		update();
 	}
+	// 名稱右邊的小標籤（按鍵很窄時讓位給名稱，說明文字裡也有同樣的內容）
+	void setBadge(const QString &badge) { badge_ = badge; }
+
+	// 拖曳換順序（RowDrag 使用）：拖曳時不算點擊
+	std::function<void(const QPoint &global)> onDragMove;
+	std::function<void(bool dropped)> onDragEnd; // false＝取消
 
 protected:
+	void mousePressEvent(QMouseEvent *e) override
+	{
+		if (dragging_) { // 拖曳中按其他鍵＝取消
+			EndDrag(false);
+			return;
+		}
+		if (e->button() == Qt::LeftButton)
+			pressAt_ = e->globalPosition().toPoint();
+		QPushButton::mousePressEvent(e);
+	}
+	void mouseMoveEvent(QMouseEvent *e) override
+	{
+		const QPoint at = e->globalPosition().toPoint();
+		if (dragging_ && !(e->buttons() & Qt::LeftButton)) { // 放開的事件被別的視窗拿走了
+			EndDrag(false);
+			return;
+		}
+		if (!dragging_ && onDragMove && isDown() && (e->buttons() & Qt::LeftButton) &&
+		    (at - pressAt_).manhattanLength() >= QApplication::startDragDistance()) {
+			dragging_ = true;
+			setDown(false);
+			setCursor(Qt::ClosedHandCursor);
+			onDragMove(pressAt_); // 從按下的那一點開始算，按鍵才會黏在游標上
+		}
+		if (dragging_) {
+			onDragMove(at);
+			return;
+		}
+		QPushButton::mouseMoveEvent(e);
+	}
+	void mouseReleaseEvent(QMouseEvent *e) override
+	{
+		if (dragging_) {
+			if (e->button() == Qt::LeftButton)
+				EndDrag(true);
+			return;
+		}
+		QPushButton::mouseReleaseEvent(e);
+	}
+	bool event(QEvent *e) override
+	{
+		if (e->type() == QEvent::ContextMenu && dragging_) { // 拖曳中不要跳出選單
+			EndDrag(false);
+			e->accept();
+			return true;
+		}
+		return QPushButton::event(e);
+	}
+
 	void paintEvent(QPaintEvent *) override
 	{
 		const QString state = property("state").toString();
@@ -61,6 +120,8 @@ protected:
 
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing);
+		if (property("dragging").toBool())
+			p.setOpacity(0.35);
 		const bool down = isDown(), lit = pgm || pvw;
 		const QColor lampOn = pgm ? QColor(255, 45, 60) : QColor(46, 224, 116);
 
@@ -138,7 +199,20 @@ protected:
 		}
 
 		const bool eye = eye_ && width() >= 130; // 很窄時讓位給名稱，燈號一樣看得出來
-		const int right = width() - (eye ? 32 : 8);
+		int right = width() - (eye ? 32 : 8);
+		if (!badge_.isEmpty() && width() >= 190) {
+			QFont small = font();
+			small.setPixelSize(10);
+			p.setFont(small);
+			const int w = p.fontMetrics().horizontalAdvance(badge_) + 10;
+			const QRectF pill(right - w, mid - 8, w, 16);
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(12, 14, 18, 150));
+			p.drawRoundedRect(pill, 4, 4);
+			p.setPen(QColor(255, 214, 110));
+			p.drawText(pill, Qt::AlignCenter, badge_);
+			right -= w + 5;
+		}
 		QFont f = font();
 		f.setBold(true);
 		p.setFont(f);
@@ -150,6 +224,14 @@ protected:
 	}
 
 private:
+	void EndDrag(bool dropped)
+	{
+		dragging_ = false;
+		setDown(false);
+		unsetCursor();
+		if (onDragEnd)
+			onDragEnd(dropped);
+	}
 
 	static void DrawEye(QPainter &p, const QRectF &r, bool open, const QColor &color)
 	{
@@ -173,6 +255,9 @@ private:
 	QString key_;
 	bool eye_ = false;
 	QColor color_;
+	QString badge_;
+	QPoint pressAt_;
+	bool dragging_ = false;
 };
 
 } // namespace meikou

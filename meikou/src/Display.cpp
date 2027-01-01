@@ -391,11 +391,18 @@ void Display::ShowContextMenu(const QPoint &globalPos, const EditTarget &t)
 		fill = menu.addAction(QStringLiteral("填滿畫面"));
 		menu.addSeparator();
 		top = menu.addAction(QStringLiteral("移到最上層"));
-		up = menu.addAction(QStringLiteral("上移一層"));
-		down = menu.addAction(QStringLiteral("下移一層"));
+		up = menu.addAction(QStringLiteral("上一層"));
+		down = menu.addAction(QStringLiteral("下一層"));
 		bottom = menu.addAction(QStringLiteral("移到最下層"));
 		Input *pvw = engine_.Preview();
 		if (pvw && pvw->isScene) {
+			const auto layers = engine_.SceneLayers(pvw);
+			const bool first = layers.empty() || layers.front().id == t.layerId;
+			const bool last = layers.empty() || layers.back().id == t.layerId;
+			top->setEnabled(!first);
+			up->setEnabled(!first);
+			down->setEnabled(!last);
+			bottom->setEnabled(!last);
 			menu.addSeparator();
 			remove = menu.addAction(QStringLiteral("從這個畫面移除"));
 		}
@@ -415,17 +422,15 @@ void Display::ShowContextMenu(const QPoint &globalPos, const EditTarget &t)
 		engine_.LayerKeepAspect(t);
 	else if (chosen == top)
 		engine_.LayerOrder(t, OBS_ORDER_MOVE_TOP);
-	else if (chosen == up)
-		engine_.LayerOrder(t, OBS_ORDER_MOVE_UP);
-	else if (chosen == down)
-		engine_.LayerOrder(t, OBS_ORDER_MOVE_DOWN);
+	else if (chosen == up || chosen == down)
+		engine_.LayerStep(engine_.Preview(), t.layerId, chosen == up);
 	else if (chosen == bottom)
 		engine_.LayerOrder(t, OBS_ORDER_MOVE_BOTTOM);
 	else if (chosen == remove) {
 		engine_.LayerRemove(t);
-		if (onLayersChanged)
-			onLayersChanged();
 	}
+	if ((chosen == top || chosen == up || chosen == down || chosen == bottom || chosen == remove) && onLayersChanged)
+		onLayersChanged(); // 左下清單的順序與編號跟著更新
 	if (onOverlayChanged)
 		onOverlayChanged();
 }

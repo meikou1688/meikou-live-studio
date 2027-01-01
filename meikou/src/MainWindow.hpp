@@ -31,6 +31,8 @@ class QTimer;
 
 namespace meikou {
 
+class RowDrag;
+
 class ProjectorWindow;
 
 class AudioMixer;
@@ -89,6 +91,11 @@ private:
 	void ShowLayerMenu(QWidget *anchor, const QPoint &pos, const LayerInfo &layer);
 	void ShowSceneMenu(QWidget *anchor, const QPoint &pos, const std::string &uid);
 	void RebuildRows();
+	// 拖曳放開後：第 section 段（0＝訊號源、1＝疊加）的第 index 個位置
+	void DropLayer(QPushButton *dragged, int section, int index);
+	void DropScene(QPushButton *dragged, int index);
+	void LayersReordered();
+	void ScenesReordered();
 	QWidget *BuildViewSwitch(bool scenes); // 清單／表格切換鈕
 	void SetGridView(bool scenes, bool grid);
 	void AddColorMenu(QMenu &menu, const std::string &uid); // 右鍵「按鍵顏色」
@@ -142,6 +149,8 @@ private:
 	Display *pvwDisplay_ = nullptr;
 	Display *pgmDisplay_ = nullptr;
 	QGridLayout *sceneLayout_ = nullptr;
+	RowDrag *sceneDrag_ = nullptr; // 滑鼠拖曳換順序
+	RowDrag *layerDrag_ = nullptr;
 	QGridLayout *busLayout_ = nullptr; // 來源清單：上段訊號源、下段疊加
 	QGridLayout *ovlLayout_ = nullptr;
 	bool sceneGrid_ = false, sourceGrid_ = false; // 表格排列（兩欄，左到右再往下）；否則一列一項

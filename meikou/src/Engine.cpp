@@ -871,6 +871,83 @@ void Engine::LayerOrderIn(Input *scene, int64_t layerId, obs_order_movement move
 		obs_sceneitem_set_order(item, movement);
 }
 
+namespace {
+// 第 index 層（0＝最上層）。OBS 的位置是由下往上數
+bool PlaceLayer(obs_scene_t *scene, int64_t layerId, int from, int index, int count)
+{
+	if (index == from || index < 0 || index >= count)
+		return false;
+	obs_sceneitem_t *item = obs_scene_find_sceneitem_by_id(scene, layerId);
+	if (!item)
+		return false;
+	obs_sceneitem_set_order_position(item, count - 1 - index);
+	return true;
+}
+
+int LayerIndex(const std::vector<LayerInfo> &layers, int64_t id)
+{
+	for (size_t i = 0; i < layers.size(); i++)
+		if (layers[i].id == id)
+			return (int)i;
+	return -1;
+}
+} // namespace
+
+bool Engine::LayerStep(Input *scene, int64_t layerId, bool up)
+{
+	const auto layers = SceneLayers(scene);
+	const int at = LayerIndex(layers, layerId), count = (int)layers.size(), step = up ? -1 : 1;
+	if (at < 0)
+		return false;
+	int to = at + step;
+	for (int i = at + step; i >= 0 && i < count; i += step) {
+		if (layers[i].isOverlay == layers[at].isOverlay) {
+			to = i;
+			break;
+		}
+	}
+	return PlaceLayer(scene->wrap, layerId, at, to, count);
+}
+
+bool Engine::LayerMoveBetween(Input *scene, int64_t layerId, int64_t aboveId, int64_t belowId)
+{
+	const auto layers = SceneLayers(scene);
+	const int at = LayerIndex(layers, layerId), above = LayerIndex(layers, aboveId), below = LayerIndex(layers, belowId);
+	if (at < 0)
+		return false;
+	// 抽掉自己之後，後面的會往前補一格
+	if (above >= 0 && at < above)
+		return PlaceLayer(scene->wrap, layerId, at, above, (int)layers.size());
+	if (below >= 0 && at > below)
+		return PlaceLayer(scene->wrap, layerId, at, below, (int)layers.size());
+	return false;
+}
+
+bool Engine::MoveScene(const std::string &uid, int index)
+{
+	// 只在場景之間換位置，訊號源的順序不動。順序就是編號與 F1–F12，也會照這個順序存進專案
+	std::vector<size_t> places;
+	std::vector<std::unique_ptr<Input>> scenes;
+	int at = -1;
+	for (size_t i = 0; i < inputs_.size(); i++) {
+		if (!inputs_[i]->isScene)
+			continue;
+		if (inputs_[i]->uid == uid)
+			at = (int)places.size();
+		places.push_back(i);
+	}
+	if (at < 0 || index < 0 || index >= (int)places.size() || index == at)
+		return false;
+	for (size_t place : places)
+		scenes.push_back(std::move(inputs_[place]));
+	std::unique_ptr<Input> moved = std::move(scenes[(size_t)at]);
+	scenes.erase(scenes.begin() + at);
+	scenes.insert(scenes.begin() + index, std::move(moved));
+	for (size_t i = 0; i < places.size(); i++)
+		inputs_[places[i]] = std::move(scenes[i]);
+	return true;
+}
+
 void Engine::LayerResetIn(Input *scene, int64_t layerId)
 {
 	if (!scene || !scene->wrap)

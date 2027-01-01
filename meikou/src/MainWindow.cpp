@@ -2,6 +2,7 @@
 #include "Gpu.hpp"
 #include "FlowLayout.hpp"
 #include "RowButton.hpp"
+#include "RowDrag.hpp"
 #include "MediaControl.hpp"
 #include "StoreEdition.hpp"
 #include "MeetingDialog.hpp"
@@ -71,6 +72,7 @@
 #include <QTableWidget>
 #include <QTime>
 #include <QTimer>
+#include <QToolTip>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -239,6 +241,24 @@ QIcon ViewIcon(bool grid)
 	p.end();
 	pm.setDevicePixelRatio(dpr);
 	return QIcon(pm);
+}
+
+// 右鍵選單的換順序（場景、訊號源、疊加共用）；已經在兩端時反灰
+struct OrderActions {
+	QAction *top, *up, *down, *bottom;
+};
+OrderActions AddOrderActions(QMenu &m, bool first, bool last)
+{
+	OrderActions a;
+	a.top = m.addAction(QStringLiteral("移到最上層"));
+	a.up = m.addAction(QStringLiteral("上一層"));
+	a.down = m.addAction(QStringLiteral("下一層"));
+	a.bottom = m.addAction(QStringLiteral("移到最下層"));
+	a.top->setEnabled(!first);
+	a.up->setEnabled(!first);
+	a.down->setEnabled(!last);
+	a.bottom->setEnabled(!last);
+	return a;
 }
 
 // 依排列方式放進下一格：清單一列一項；表格一列兩項，左到右再往下
@@ -676,6 +696,8 @@ QWidget *MainWindow::BuildSwitcher()
 	auto *sceneScroll = rowArea(QStringLiteral("sceneScroll"), sceneInner);
 	sceneScroll->setMinimumWidth(238); // 兩欄按鍵加捲軸
 	sceneLayout_ = section(sceneInner, QString());
+	sceneDrag_ = new RowDrag(sceneScroll, {sceneLayout_}, [this] { return sceneGrid_; },
+				 [this](QPushButton *b, int, int index) { DropScene(b, index); });
 	sceneInner->addStretch(1);
 	sceneOuter->addWidget(sceneScroll, 1);
 	auto *newScene = new QPushButton(QStringLiteral("＋ 新增場景"));
@@ -696,6 +718,8 @@ QWidget *MainWindow::BuildSwitcher()
 	auto *busScroll = rowArea(QStringLiteral("rowScroll"), sourceInner);
 	busLayout_ = section(sourceInner, QStringLiteral("訊號源　1–9"));
 	ovlLayout_ = section(sourceInner, QStringLiteral("疊加 OVL　QWERTY"));
+	layerDrag_ = new RowDrag(busScroll, {busLayout_, ovlLayout_}, [this] { return sourceGrid_; },
+				 [this](QPushButton *b, int section, int index) { DropLayer(b, section, index); });
 	sourceInner->addStretch(1);
 	busOuter->addWidget(busScroll, 1);
 	auto *tools = new FlowLayout(nullptr, 6, 4); // 欄位變窄時按鈕自動換行
@@ -1355,6 +1379,7 @@ QString MainWindow::PickNdiSource(const QString &current)
 	auto *combo = new QComboBox;
 	combo->setEditable(true);
 	combo->setMinimumWidth(360);
+	combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // 名稱很長也不會把視窗撐寬
 	combo->setInsertPolicy(QComboBox::NoInsert);
 	if (!current.isEmpty())
 		combo->setEditText(current);
@@ -1572,15 +1597,16 @@ void MainWindow::ShowLayerMenu(QWidget *anchor, const QPoint &pos, const LayerIn
 	}
 	AddColorMenu(m, layer.uid);
 	m.addSeparator();
-	QAction *top = m.addAction(QStringLiteral("移到最上層"));
-	QAction *bottom = m.addAction(QStringLiteral("移到最下層"));
+	const auto layers = engine_.SceneLayers(sc);
+	const OrderActions order = AddOrderActions(m, layers.empty() || layers.front().id == layer.id,
+						   layers.empty() || layers.back().id == layer.id);
 	m.addSeparator();
 	QAction *remove = m.addAction(QStringLiteral("從這個場景移除"));
 	QAction *chosen = m.exec(anchor->mapToGlobal(pos));
 	const int64_t id = layer.id;
 	const std::string uid = layer.uid;
 	const bool isOverlay = layer.isOverlay;
-	QTimer::singleShot(0, this, [this, chosen, edit, reset, vfx, top, bottom, remove, id, uid, isOverlay] {
+	QTimer::singleShot(0, this, [this, chosen, edit, reset, vfx, order, remove, id, uid, isOverlay] {
 		Input *scene = CurrentScene();
 		if (!chosen || !scene)
 			return;
@@ -1590,9 +1616,11 @@ void MainWindow::ShowLayerMenu(QWidget *anchor, const QPoint &pos, const LayerIn
 			isOverlay ? EditOverlay(uid) : EditSource(uid);
 		else if (chosen == reset)
 			engine_.LayerResetIn(scene, id);
-		else if (chosen == top)
+		else if (chosen == order.top)
 			engine_.LayerOrderIn(scene, id, OBS_ORDER_MOVE_TOP);
-		else if (chosen == bottom)
+		else if (chosen == order.up || chosen == order.down)
+			engine_.LayerStep(scene, id, chosen == order.up);
+		else if (chosen == order.bottom)
 			engine_.LayerOrderIn(scene, id, OBS_ORDER_MOVE_BOTTOM);
 		else if (chosen == remove)
 			engine_.LayerRemoveIn(scene, id);
@@ -1609,6 +1637,13 @@ void MainWindow::ShowSceneMenu(QWidget *anchor, const QPoint &pos, const std::st
 	QAction *dup = m.addAction(QStringLiteral("複製場景"));
 	AddColorMenu(m, uid);
 	m.addSeparator();
+	const auto scenes = engine_.Scenes();
+	int at = 0;
+	const int last = (int)scenes.size() - 1;
+	while (at < last && scenes[at]->uid != uid)
+		at++;
+	const OrderActions order = AddOrderActions(m, at == 0, at == last);
+	m.addSeparator();
 	QAction *remove = m.addAction(QStringLiteral("刪除場景"));
 	QAction *chosen = m.exec(anchor->mapToGlobal(pos));
 	if (chosen == rename)
@@ -1622,6 +1657,62 @@ void MainWindow::ShowSceneMenu(QWidget *anchor, const QPoint &pos, const std::st
 		});
 	else if (chosen == remove)
 		QTimer::singleShot(0, this, [this, uid] { RemoveSource(uid); });
+	else if (chosen && (chosen == order.top || chosen == order.up || chosen == order.down || chosen == order.bottom)) {
+		const int to = chosen == order.top ? 0 : chosen == order.up ? at - 1 : chosen == order.down ? at + 1 : last;
+		QTimer::singleShot(0, this, [this, uid, to] {
+			if (engine_.MoveScene(uid, to))
+				ScenesReordered();
+		});
+	}
+}
+
+void MainWindow::ScenesReordered()
+{
+	RebuildScenes(); // 編號與 F1–F12 照新的順序
+	RebuildSourceList();
+	ScheduleSave();
+}
+
+void MainWindow::LayersReordered()
+{
+	rowSig_.clear();
+	RefreshBusState();
+	ScheduleSave();
+}
+
+void MainWindow::DropScene(QPushButton *dragged, int index)
+{
+	if (engine_.MoveScene(S(dragged->property("uid").toString()), index))
+		ScenesReordered();
+}
+
+void MainWindow::DropLayer(QPushButton *dragged, int section, int index)
+{
+	Input *sc = CurrentScene();
+	const int64_t id = dragged->property("layer").toLongLong();
+	// 同一段裡，放開的位置上面和下面各是哪一層
+	LayerInfo self, above, below;
+	int n = 0;
+	for (const auto &l : engine_.SceneLayers(sc)) {
+		if (l.id == id) {
+			self = l;
+			continue;
+		}
+		if (l.isOverlay != (section == 1))
+			continue;
+		if (n == index - 1)
+			above = l;
+		if (n == index)
+			below = l;
+		n++;
+	}
+	if (!self.id || !engine_.LayerMoveBetween(sc, id, above.id, below.id))
+		return;
+	LayersReordered();
+	// 拖到另一段：圖層已經換了，但按鍵仍然列在自己那一類，所以說明一下現在在哪裡
+	if (self.isOverlay != (section == 1))
+		QToolTip::showText(QCursor::pos(), above.id ? QStringLiteral("「%1」現在在「%2」的下一層").arg(Q(self.name), Q(above.name))
+							    : QStringLiteral("「%1」現在在「%2」的上一層").arg(Q(self.name), Q(below.name)));
 }
 
 void MainWindow::RebuildRows()
@@ -1633,7 +1724,9 @@ void MainWindow::RebuildRows()
 	busGroup_->setTitle(QStringLiteral("「%1」的來源").arg(sceneName));
 
 	int nSrc = 0, nOvl = 0;
-	for (const auto &l : engine_.SceneLayers(sc)) {
+	const auto sceneLayers = engine_.SceneLayers(sc);
+	for (size_t at = 0; at < sceneLayers.size(); at++) {
+		const LayerInfo &l = sceneLayers[at];
 		const bool ov = l.isOverlay;
 		int &n = ov ? nOvl : nSrc;
 		QString key;
@@ -1648,7 +1741,17 @@ void MainWindow::RebuildRows()
 		b->setProperty("uid", Q(l.uid));
 		b->setFocusPolicy(Qt::NoFocus);
 		b->setContextMenuPolicy(Qt::CustomContextMenu);
-		b->setToolTip(QStringLiteral("%1\n點一下在這個場景裡顯示／隱藏；右鍵更多").arg(Q(l.name)));
+		QString tip = QStringLiteral("%1\n點一下在這個場景裡顯示／隱藏；按住拖曳可以換圖層；右鍵更多").arg(Q(l.name));
+		// 訊號源排在某個疊加的上層時標出來（疊加另外列在下段，光看清單看不出來）
+		for (size_t j = at + 1; !ov && j < sceneLayers.size(); j++) {
+			if (sceneLayers[j].isOverlay) {
+				b->setBadge(QStringLiteral("在疊加上"));
+				tip += QStringLiteral("\n圖層在疊加「%1」的上面").arg(Q(sceneLayers[j].name));
+				break;
+			}
+		}
+		b->setToolTip(tip);
+		layerDrag_->Attach(b);
 		const int64_t id = l.id;
 		const LayerInfo info = l;
 		connect(b, &QPushButton::clicked, this, [this, id] { ToggleLayer(id); });
@@ -1693,8 +1796,15 @@ void MainWindow::RebuildRows()
 			time->setObjectName(QStringLiteral("mediaTime"));
 			time->setProperty("media", Q(uid));
 			time->setMinimumWidth(1); // 欄位很窄時不要把整列撐出去
-			ctl->addWidget(time, 1);
-			bv->addLayout(ctl);
+			if (sourceGrid_) { // 表格的格子窄，時間放到下一行才不會被切掉
+				ctl->addStretch(1);
+				bv->addLayout(ctl);
+				time->setContentsMargins(4, 0, 0, 2);
+				bv->addWidget(time);
+			} else {
+				ctl->addWidget(time, 1);
+				bv->addLayout(ctl);
+			}
 			AddCell(busLayout_, box, sourceGrid_);
 			continue;
 		}
@@ -1746,6 +1856,9 @@ void MainWindow::RefreshMediaLabels()
 			text += QStringLiteral(" / ") + fmt(dur);
 		else if (st == OBS_MEDIA_STATE_PLAYING)
 			text += QStringLiteral(" 直播");
+		// 一小時以上的影片、格子又很窄時，只顯示目前的時間
+		if (dur > 0 && l->width() > 1 && l->isVisible() && l->fontMetrics().horizontalAdvance(text) + 6 > l->width())
+			text = mark + QStringLiteral(" ") + fmt(cur);
 		if (l->text() != text)
 			l->setText(text);
 	}
@@ -1781,12 +1894,13 @@ void MainWindow::RebuildScenes()
 		b->setProperty("uid", Q(sc->uid));
 		b->setFocusPolicy(Qt::NoFocus);
 		b->setContextMenuPolicy(Qt::CustomContextMenu);
-		b->setToolTip(QStringLiteral("%1%2\n點一下放到預覽並顯示這個場景的來源，送出後再按一次撤回；右鍵更多")
+		b->setToolTip(QStringLiteral("%1%2\n點一下放到預覽並顯示這個場景的來源，送出後再按一次撤回；按住拖曳可以換順序；右鍵更多")
 				      .arg(Q(sc->name), n <= 12 ? QStringLiteral("（F%1）").arg(n) : QString()));
 		const std::string uid = sc->uid;
 		connect(b, &QPushButton::clicked, this, [this, uid] { SelectScene(uid); });
 		connect(b, &QPushButton::customContextMenuRequested, this,
 			[this, b, uid](const QPoint &pos) { ShowSceneMenu(b, pos, uid); });
+		sceneDrag_->Attach(b);
 		AddCell(sceneLayout_, b, sceneGrid_);
 	}
 	if (n == 0) {

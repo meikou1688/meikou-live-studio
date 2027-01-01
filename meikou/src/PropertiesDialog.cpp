@@ -15,6 +15,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -107,6 +108,8 @@ void PropertiesDialog::Rebuild()
 	else
 		form->addRow(new QLabel(QStringLiteral("這個來源沒有可以調整的設定。")));
 	scroll_->setWidget(body);
+	// 視窗縮到最小時，欄位也不會超出右邊
+	scroll_->setMinimumWidth(std::min(900, body->minimumSizeHint().width() + scroll_->verticalScrollBar()->sizeHint().width() + 2 * scroll_->frameWidth()));
 }
 
 void PropertiesDialog::Changed(obs_property_t *p)
@@ -239,6 +242,11 @@ void PropertiesDialog::AddProperties(obs_properties_t *props, QFormLayout *form)
 		}
 		case OBS_PROPERTY_LIST: {
 			auto *cb = new QComboBox;
+			// 視窗標題、裝置名稱可能很長：選單跟著視窗寬度，不會超出右邊（游標停在上面看得到全名）
+			cb->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+			cb->setMinimumContentsLength(12);
+			cb->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+			connect(cb, &QComboBox::currentTextChanged, cb, [cb](const QString &text) { cb->setToolTip(text); });
 			const enum obs_combo_format fmt = obs_property_list_format(p);
 			const bool editable = obs_property_list_type(p) == OBS_COMBO_TYPE_EDITABLE;
 			cb->setEditable(editable);
@@ -315,6 +323,9 @@ void PropertiesDialog::AddProperties(obs_properties_t *props, QFormLayout *form)
 					obs_data_set_string(settings_, name, cb->currentText().toUtf8().constData());
 					Changed(p);
 				});
+			for (int i = 0; i < cb->count(); i++)
+				cb->setItemData(i, cb->itemText(i), Qt::ToolTipRole);
+			cb->setToolTip(cb->currentText());
 			form->addRow(label, cb);
 			w = cb;
 			break;
