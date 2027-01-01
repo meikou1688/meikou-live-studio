@@ -2049,7 +2049,7 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		rep.Check(QStringLiteral("點摘要展開完整網址與金鑰"), stillCollapsed == 0);
 		engine.Targets().clear();
 
-		// 點不同場景，下面兩列只顯示該場景的訊號源與疊加
+		// 點不同場景，來源清單只顯示該場景的訊號源與疊加
 		auto countButtons = [window](const char *name) {
 			int n = 0;
 			for (QPushButton *b : window->findChildren<QPushButton *>())
@@ -2072,6 +2072,70 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		window->grab().toImage().save(QDir(shotsDir).filePath(QStringLiteral("ui-scene2.png")));
 		rep.Check(QStringLiteral("點場景只顯示該場景的訊號源與疊加"), aSrc == 2 && aOvl == 0 && bSrc == 1 && bOvl == 4,
 			  QStringLiteral("場景一：%1 訊號源／%2 疊加；場景二：%3／%4").arg(aSrc).arg(aOvl).arg(bSrc).arg(bOvl));
+		{
+			// 直式清單：場景、來源左右並排，各自一列一項、由上往下；欄位拉到最窄也不能被切掉
+			auto *rs = window->findChild<QSplitter *>(QStringLiteral("rowsSplit"));
+			auto *rowScroll = window->findChild<QScrollArea *>(QStringLiteral("rowScroll"));
+			auto *bs = window->findChild<QSplitter *>(QStringLiteral("bottomSplit"));
+			auto problems = [&](const QString &when) {
+				QStringList out;
+				int lastBottom = -1, x = -1, width = -1;
+				QList<QPushButton *> rows = rowScroll->findChildren<QPushButton *>(QStringLiteral("busButton"));
+				rows += rowScroll->findChildren<QPushButton *>(QStringLiteral("ovlButton"));
+				for (QPushButton *b : rows) {
+					const QRect r(b->mapTo(rowScroll->widget(), QPoint(0, 0)), b->size());
+					if (r.top() <= lastBottom || (x >= 0 && (r.left() != x || r.width() != width)))
+						out << QStringLiteral("%1：「%2」沒有直式對齊").arg(when, b->text());
+					if (r.right() > rowScroll->viewport()->width())
+						out << QStringLiteral("%1：「%2」超出欄位").arg(when, b->text());
+					lastBottom = r.bottom();
+					x = r.left();
+					width = r.width();
+				}
+				for (int i = 1; i < sceneList->count(); i++) {
+					const QRect p = sceneList->visualItemRect(sceneList->item(i - 1)), r = sceneList->visualItemRect(sceneList->item(i));
+					if (r.top() <= p.bottom() || r.left() != p.left())
+						out << QStringLiteral("%1：場景「%2」沒有直式排列").arg(when, sceneList->item(i)->text());
+				}
+				for (QPushButton *b : rs->findChildren<QPushButton *>())
+					if (b->text().startsWith(QStringLiteral("＋")) &&
+					    !b->parentWidget()->rect().contains(b->geometry()))
+						out << QStringLiteral("%1：「%2」超出區塊").arg(when, b->text());
+				return out;
+			};
+			QStringList bad;
+			if (rs && rowScroll && bs && sceneList && rs->count() == 2) {
+				bad += problems(QStringLiteral("一般寬度"));
+				const QList<int> before = bs->sizes(), rowsBefore = rs->sizes();
+				bs->setSizes({10, 4000});
+				pump(300);
+				rs->setSizes({4000, 10}); // 來源欄最窄
+				pump(300);
+				window->grab().toImage().save(QDir(shotsDir).filePath(QStringLiteral("ui-rows-narrow.png")));
+				bad += problems(QStringLiteral("最窄"));
+				bs->setSizes(before);
+				rs->setSizes(rowsBefore);
+				pump(300);
+			} else {
+				bad << QStringLiteral("找不到場景或來源區塊");
+			}
+			rep.Check(QStringLiteral("場景、來源直式清單（一列一項，拉到最窄也完整）"), bad.isEmpty(), bad.join(u'、'));
+
+			// 「加入既有」同時列出其他場景的訊號源與疊加
+			clickScene(scene);
+			bool listed = false;
+			const auto overlays = engine.SceneLayers(dup);
+			for (QPushButton *b : window->findChildren<QPushButton *>()) {
+				if (b->text() != QStringLiteral("＋ 加入既有") || !b->menu())
+					continue;
+				emit b->menu()->aboutToShow();
+				for (QAction *act : b->menu()->actions())
+					for (const auto &l : overlays)
+						listed = listed || (l.isOverlay && act->isEnabled() && act->text() == QString::fromStdString(l.name));
+			}
+			rep.Check(QStringLiteral("「加入既有」列出其他場景的疊加"), listed);
+			clickScene(dup);
+		}
 		// 影片：主視窗開著（預覽畫面持續在畫）時才測，跟實際使用一樣
 		rep.Section(QStringLiteral("影片播放"));
 		{
