@@ -2,6 +2,7 @@
 // 不開主畫面也能逐項檢查引擎功能，最後再開主視窗截圖。結果寫成 JSON，結束代碼＝失敗項目數。
 #include "SelfTest.hpp"
 #include "Display.hpp"
+#include "StoreEdition.hpp"
 #include "Updater.hpp"
 #include "NetMedia.hpp"
 #include "MediaControl.hpp"
@@ -1538,7 +1539,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 	{
 		const bool required = qEnvironmentVariableIntValue("MEIKOU_REQUIRE_VCAM") == 1;
 		const bool sup = vcam::Supported();
-		rep.Check(QStringLiteral("內建虛擬攝影機元件（Meikou Virtual Camera）"), sup,
+		if (IsStoreEdition())
+			rep.Check(QStringLiteral("商店版：沒有虛擬攝影機元件（會議模式用 NDI）"), !sup);
+		else
+			rep.Check(QStringLiteral("內建虛擬攝影機元件（Meikou Virtual Camera）"), sup,
 			  QString::fromStdString(vcam::ModulePath()), !required);
 		if (sup) {
 			std::string ie;
@@ -1693,7 +1697,10 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		tt.start();
 		QString terr;
 		const bool tools = InstallToolsSync(terr);
-		rep.Check(QStringLiteral("下載解析工具 yt-dlp＋Deno 並核對 SHA-256"), tools && ToolsReady(),
+		if (IsStoreEdition())
+			rep.Check(QStringLiteral("商店版：不下載 yt-dlp／Deno，會說明原因"), !tools && !ToolsReady() && !terr.isEmpty(), terr);
+		else
+			rep.Check(QStringLiteral("下載解析工具 yt-dlp＋Deno 並核對 SHA-256"), tools && ToolsReady(),
 			  tools ? QStringLiteral("%1 秒").arg(tt.elapsed() / 1000.0, 0, 'f', 1) : terr);
 		if (tools) {
 			ResolvedMedia m;
@@ -1981,12 +1988,12 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				QStringList items;
 				for (QAction *act : b->menu()->actions())
 					items << act->text();
-				helpOk = items.contains(QStringLiteral("更新歷程…")) && items.contains(QStringLiteral("檢查更新…")) &&
+				helpOk = items.contains(QStringLiteral("更新歷程…")) && items.contains(QStringLiteral("檢查更新…")) != IsStoreEdition() &&
 					 items.contains(QStringLiteral("匯出問題報告…"));
 			}
 		}
 		rep.Check(QStringLiteral("說明選單（更新歷程、檢查更新、問題報告）"), helpOk);
-		{
+		if (!IsStoreEdition()) { // 商店版由 Microsoft Store 更新，沒有這個視窗
 			auto *ud = new UpdateDialog(window, false);
 			ud->StartCheck();
 			waitFor([&] { return !ud->findChild<QProcess *>(); }, 30000);
@@ -3031,6 +3038,7 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 
 	QJsonObject root;
 	root["app_version"] = QString::fromUtf8(MEIKOU_VERSION);
+	root["store"] = IsStoreEdition(); // true＝從 MSIX 套件啟動（Microsoft Store 版）
 	root["platform"] = QSysInfo::prettyProductName() + QStringLiteral(" ") + QSysInfo::currentCpuArchitecture();
 	root["seconds"] = clock.elapsed() / 1000.0;
 	root["passed"] = rep.passed;

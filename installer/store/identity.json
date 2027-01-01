@@ -1,0 +1,7 @@
+{
+  "_comment": "在 Partner Center 保留名稱後，從「產品管理 → 產品身分識別」(Product identity) 照抄這三個值，大小寫與標點都要一樣。這些是公開資訊，不是密碼。填好之前 CI 只做測試用套件。",
+  "name": "TODO.MeikouLiveStudio",
+  "publisher": "CN=00000000-0000-0000-0000-000000000000",
+  "publisherDisplayName": "Meikou",
+  "displayName": "Meikou Live Studio"
+}

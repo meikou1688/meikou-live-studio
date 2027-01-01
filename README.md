@@ -49,7 +49,7 @@
 
 - `meikou/`：Meikou 程式原始碼（C++／Qt 6）
 - `obs-studio/`：OBS Studio 原始碼（子模組，鎖定 33.0.3）
-- `installer/`：Windows 一鍵安裝程式（NSIS）
+- `installer/`：Windows 一鍵安裝程式（NSIS）；`installer/store/` 是 Microsoft Store 用的 MSIX 套件（上架步驟見 [docs/store](docs/store/README.md)）
 - `.github/workflows/build.yml`：GitHub Actions 自動建置 Windows 與 macOS，推到 `main` 就會產出安裝檔並發布到 Releases
 
 建置時會在 `obs-studio/CMakeLists.txt` 加一行 `add_subdirectory(../meikou)`，沿用 OBS 的相依套件與輸出目錄，

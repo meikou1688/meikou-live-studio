@@ -514,6 +514,75 @@ jobs:
           path: selftest/*
           retention-days: 14
 
+  store:
+    # Microsoft Store 版：用同一次編譯的 Windows 程式做成 MSIX，實際安裝、從套件啟動跑完整巡檢。
+    # 只給 Partner Center 上傳用，不放進 Release，也不影響 gate（說明見 docs/store/README.md）
+    name: Microsoft Store package
+    needs: windows
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: dist
+      - name: Make the MSIX
+        run: |
+          Expand-Archive (Get-Item dist/*-portable.zip).FullName "$env:RUNNER_TEMP/store"
+          New-Item -ItemType Directory -Force store-out | Out-Null
+          # identity.json 還沒填 Partner Center 的資料時，檔名標成 TEST，避免誤傳
+          $id = Get-Content installer/store/identity.json -Raw -Encoding utf8 | ConvertFrom-Json
+          $tag = if ($id.name -like 'TODO.*') { 'TEST-' } else { '' }
+          $out = Join-Path (Resolve-Path store-out) "MeikouLiveStudio-$env:MEIKOU_VERSION-${tag}Store-x64.msix"
+          ./installer/store/make-msix.ps1 -Source "$env:RUNNER_TEMP/store" -Build $env:GITHUB_RUN_NUMBER -Series ([regex]::Match($env:MEIKOU_VERSION, '^\d+\.\d+').Value) -OutFile $out
+          "MSIX=$out" >> $env:GITHUB_ENV
+      - name: Upload the MSIX
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: microsoft-store
+          path: store-out/*
+          retention-days: 90
+      - name: Install from the package and self test
+        run: |
+          New-Item -ItemType Directory -Force store-test | Out-Null
+          $st = (Resolve-Path store-test).Path
+          $sink = Start-Process python -ArgumentList 'tools/rtmp_sink.py','--port','1935','--report',"$st\rtmp_sink.json",'--seconds','700','--connect-delay','2.5' -PassThru -NoNewWindow
+          try { ./installer/store/test-msix.ps1 -Msix $env:MSIX -Report $st -Rtmp 'rtmp://127.0.0.1:1935/live' }
+          finally { Stop-Process $sink -ErrorAction SilentlyContinue }
+      - name: Windows App Certification Kit（微軟認證工具）
+        if: always() && env.MSIX != ''
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (-not (Test-Path $kit)) { throw 'appcert.exe not found' }
+          $xml = Join-Path (Resolve-Path store-test).Path 'wack.xml'
+          & $kit reset
+          & $kit test -appxpackagepath $env:MSIX -reportoutputpath $xml
+          [xml]$w = Get-Content $xml -Encoding utf8
+          Write-Host "overall: $($w.REPORT.OVERALL_RESULT)"
+          foreach ($t in $w.SelectNodes('//TEST')) {
+            $res = $t.SelectSingleNode('RESULT').InnerText.Trim()
+            Write-Host ("{0,-8} {1}{2}" -f $res, $t.NAME, $(if ($t.OPTIONAL -eq 'TRUE') { '（選用）' }))
+            if ($res -ne 'PASS') { $t.SelectNodes('.//MESSAGE') | Select-Object -First 8 | ForEach-Object { Write-Host "    $($_.TEXT)" } }
+          }
+      - name: Upload the store test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-test
+          path: store-test/*
+          retention-days: 14
+
   gate:
     # 兩個平台都編譯成功、自動巡檢 0 項失敗才算通過（OBS 核心自動更新靠這一關決定能不能發布）
     name: Self-test gate

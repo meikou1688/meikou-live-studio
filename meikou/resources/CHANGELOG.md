@@ -2,6 +2,10 @@
 
 創作者：Meikou。核心是 OBS 官方穩定版 33.0.3。
 
+## 下一版
+- 準備上架 Microsoft Store（只影響將來從商店安裝的 Windows 版；GitHub 下載的 Windows 版與 Mac 版功能不變）：商店版由 Microsoft Store 自動更新；不含虛擬攝影機，會議模式請用 NDI；不能直接貼 YouTube、Facebook 網頁網址，RTMP／SRT／RTSP／HLS 照常。
+- 「關於」視窗加上原始碼、授權條款與隱私權政策的連結（Windows 與 Mac）。
+
 ## 2.0.0-m2.132（2026-12-30）
 - 內建 Tailscale 連線元件更新到官方最新版（Windows 與 Mac）。
 - GitHub 下載頁會把最新版標成「Latest」，方便辨認。

@@ -51,6 +51,8 @@ target_sources(
     src/NetMedia.hpp
     src/Updater.cpp
     src/Updater.hpp
+    src/StoreEdition.cpp
+    src/StoreEdition.hpp
     src/PhoneLink.cpp
     src/PhoneLink.hpp
     src/PhoneDialog.cpp

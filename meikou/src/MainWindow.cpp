@@ -2,6 +2,7 @@
 #include "Gpu.hpp"
 #include "FlowLayout.hpp"
 #include "MediaControl.hpp"
+#include "StoreEdition.hpp"
 #include "MeetingDialog.hpp"
 #include "VirtualCam.hpp"
 #include "NdiRuntime.hpp"
@@ -401,16 +402,19 @@ QWidget *MainWindow::BuildTopBar()
 	helpBtn->setObjectName(QStringLiteral("flat"));
 	auto *help = new QMenu(helpBtn);
 	help->addAction(QStringLiteral("更新歷程…"), this, [this] { ShowChangelogDialog(this); });
-	help->addAction(QStringLiteral("檢查更新…"), this, [this] { OpenUpdateDialog(false); });
-	QAction *autoCheck = help->addAction(QStringLiteral("啟動時自動檢查更新"));
-	autoCheck->setCheckable(true);
-	autoCheck->setChecked(QSettings().value("update/autoCheck", true).toBool());
-	connect(autoCheck, &QAction::toggled, this, [](bool on) { QSettings().setValue("update/autoCheck", on); });
+	if (!IsStoreEdition()) { // 商店版由 Microsoft Store 更新
+		help->addAction(QStringLiteral("檢查更新…"), this, [this] { OpenUpdateDialog(false); });
+		QAction *autoCheck = help->addAction(QStringLiteral("啟動時自動檢查更新"));
+		autoCheck->setCheckable(true);
+		autoCheck->setChecked(QSettings().value("update/autoCheck", true).toBool());
+		connect(autoCheck, &QAction::toggled, this,
+			[](bool on) { QSettings().setValue("update/autoCheck", on); });
+	}
 	help->addSeparator();
 	help->addAction(QStringLiteral("匯出問題報告…"), this, [this] { ExportReport(); });
 	help->addAction(QStringLiteral("開啟紀錄資料夾"), this, [] {
 		QFileInfo fi(Q(CurrentLogPath()));
-		QDesktopServices::openUrl(QUrl::fromLocalFile(fi.absolutePath()));
+		QDesktopServices::openUrl(QUrl::fromLocalFile(ShellPath(fi.absolutePath())));
 	});
 	help->addSeparator();
 	help->addAction(QStringLiteral("關於 Meikou Live Studio"), this, [this] { ShowAboutDialog(this); });
@@ -1774,8 +1778,11 @@ void MainWindow::AddSourceOfType(const QString &kind)
 		bool ok = false;
 		const QString url = QInputDialog::getText(
 				    this, QStringLiteral("加入網路影片"),
-				    QStringLiteral("貼上網址：YouTube、Facebook 影片或直播網址，\n"
-						   "或 rtmp://、srt://、rtsp://、https://….m3u8 串流網址"),
+				    IsStoreEdition()
+					    ? QStringLiteral("貼上串流網址：rtmp://、srt://、rtsp://、\n"
+							     "https://….m3u8 或影片檔網址（.mp4 等）")
+					    : QStringLiteral("貼上網址：YouTube、Facebook 影片或直播網址，\n"
+							     "或 rtmp://、srt://、rtsp://、https://….m3u8 串流網址"),
 				    QLineEdit::Normal, QString(), &ok)
 					    .trimmed();
 		if (!ok || url.isEmpty()) {
@@ -2680,6 +2687,10 @@ void MainWindow::RefreshPageStreams()
 		obs_data_release(st);
 		if (page.isEmpty())
 			continue;
+		if (IsStoreEdition()) {
+			outputStatus_->setText(QStringLiteral("「%1」是網頁影片，Microsoft Store 版不能播放。").arg(Q(in->name)));
+			continue;
+		}
 		if (!ToolsReady()) {
 			outputStatus_->setText(QStringLiteral("「%1」是網頁影片，需要解析工具：請刪除後重新加入一次。").arg(Q(in->name)));
 			continue;
@@ -2728,6 +2739,8 @@ void MainWindow::OpenUpdateDialog(bool useKnownRelease)
 
 void MainWindow::StartAutoUpdateCheck()
 {
+	if (IsStoreEdition())
+		return; // 由 Microsoft Store 更新
 	QSettings st;
 	if (!st.value("update/autoCheck", true).toBool())
 		return;
