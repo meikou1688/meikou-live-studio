@@ -211,6 +211,8 @@ QString TextProblem(const QWidget *w)
 	if (auto *sa = qobject_cast<const QScrollArea *>(w)) {
 		if (sa->widget() && sa->horizontalScrollBarPolicy() == Qt::ScrollBarAlwaysOff && sa->widget()->width() > sa->viewport()->width() + 1)
 			return need(QStringLiteral("內容比欄位寬，右邊被切掉"), sa->widget()->width(), sa->viewport()->width());
+		if (sa->horizontalScrollBar()->maximum() > 0 && sa->horizontalScrollBarPolicy() != Qt::ScrollBarAlwaysOff)
+			return need(QStringLiteral("內容超出右邊，要左右捲動才看得到"), sa->widget() ? sa->widget()->width() : 0, sa->viewport()->width());
 		if (sa->viewport()->height() < 40)
 			return need(QStringLiteral("捲動區被壓扁"), 40, sa->viewport()->height());
 	}

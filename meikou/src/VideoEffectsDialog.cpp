@@ -127,6 +127,7 @@ VideoEffectsDialog::VideoEffectsDialog(obs_source_t *source, const QString &name
 		auto *row = new QHBoxLayout;
 		lutFile_ = new QComboBox;
 		lutFile_->setMinimumWidth(200);
+		lutFile_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // 名稱很長也不會把視窗撐寬
 		for (const auto &l : fx::BundledLuts())
 			lutFile_->addItem(QString::fromStdString(l.name), QString::fromStdString(l.path));
 		auto *pick = new QPushButton(QStringLiteral("選擇檔案…"));

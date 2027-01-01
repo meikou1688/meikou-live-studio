@@ -75,6 +75,7 @@ PhoneDialog::PhoneDialog(Engine &engine, PhoneLink &link, std::function<std::str
 	top->addWidget(new QLabel(QStringLiteral("訊號源")));
 	camBox_ = new QComboBox;
 	camBox_->setMinimumWidth(220);
+	camBox_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // 名稱很長也不會把視窗撐寬
 	top->addWidget(camBox_, 1);
 	auto *addBtn = new QPushButton(QStringLiteral("＋ 新增手機攝影機"));
 	addBtn->setObjectName(QStringLiteral("accent"));

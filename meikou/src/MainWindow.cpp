@@ -1379,6 +1379,7 @@ QString MainWindow::PickNdiSource(const QString &current)
 	auto *combo = new QComboBox;
 	combo->setEditable(true);
 	combo->setMinimumWidth(360);
+	combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon); // 名稱很長也不會把視窗撐寬
 	combo->setInsertPolicy(QComboBox::NoInsert);
 	if (!current.isEmpty())
 		combo->setEditText(current);
