@@ -2713,8 +2713,13 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			dlg->close();
 			delete dlg;
 		}
+		// 剛改完大小、libobs 的更新還在主執行緒排隊時就關閉視窗（macOS 曾經因此當機）
+		const QSize before = window->size();
+		window->resize(before - QSize(40, 30));
+		QThread::msleep(300); // 讓繪圖執行緒先把更新排進去，主執行緒還沒處理
 		window->close();
 		pump(300);
+		rep.Check(QStringLiteral("剛改完視窗大小就關閉：不當機"), !window->isVisible());
 		delete window;
 	}
 
