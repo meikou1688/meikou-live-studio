@@ -27,6 +27,8 @@
 #include "PhoneDialog.hpp"
 #include "BackupCover.hpp"
 #include "PhoneLink.hpp"
+#include "RowButton.hpp"
+#include "UiAudit.hpp"
 #include "Tailnet.hpp"
 #include "FfmpegLog.hpp"
 #include "RemoteAccess.hpp"
@@ -2072,13 +2074,12 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				n += b->objectName() == QLatin1String(name) ? 1 : 0;
 			return n;
 		};
-		auto *sceneList = window->findChild<QListWidget *>(QStringLiteral("sceneList"));
 		auto clickScene = [&](Input *sc) {
-			for (int i = 0; sceneList && i < sceneList->count(); i++) {
-				QListWidgetItem *it = sceneList->item(i);
-				if (it->data(Qt::UserRole).toString() == QString::fromUtf8(sc->uid.c_str()))
-					emit sceneList->itemClicked(it);
-			}
+			for (QPushButton *b : window->findChildren<QPushButton *>(QStringLiteral("sceneButton")))
+				if (b->property("uid").toString() == QString::fromUtf8(sc->uid.c_str())) {
+					emit b->clicked();
+					break;
+				}
 			pump(400);
 		};
 		clickScene(scene);
@@ -2089,53 +2090,102 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		rep.Check(QStringLiteral("點場景只顯示該場景的訊號源與疊加"), aSrc == 2 && aOvl == 0 && bSrc == 1 && bOvl == 4,
 			  QStringLiteral("場景一：%1 訊號源／%2 疊加；場景二：%3／%4").arg(aSrc).arg(aOvl).arg(bSrc).arg(bOvl));
 		{
-			// 直式清單：場景、來源左右並排，各自一列一項、由上往下；欄位拉到最窄也不能被切掉
+			// 場景、來源左右並排，各自可以選清單（一列一項）或表格（兩欄，由左到右再往下）；拉到最窄也不能被切掉
 			auto *rs = window->findChild<QSplitter *>(QStringLiteral("rowsSplit"));
 			auto *rowScroll = window->findChild<QScrollArea *>(QStringLiteral("rowScroll"));
+			auto *sceneScroll = window->findChild<QScrollArea *>(QStringLiteral("sceneScroll"));
 			auto *bs = window->findChild<QSplitter *>(QStringLiteral("bottomSplit"));
-			auto problems = [&](const QString &when) {
+			// 依照建立順序檢查每個按鍵的位置：第 i 個要在第 i / 欄數 列、第 i % 欄數 欄
+			auto order = [](QScrollArea *area, const char *name, int cols, const QString &when) {
 				QStringList out;
-				int lastBottom = -1, x = -1, width = -1;
-				QList<QPushButton *> rows = rowScroll->findChildren<QPushButton *>(QStringLiteral("busButton"));
-				rows += rowScroll->findChildren<QPushButton *>(QStringLiteral("ovlButton"));
-				for (QPushButton *b : rows) {
-					const QRect r(b->mapTo(rowScroll->widget(), QPoint(0, 0)), b->size());
-					if (r.top() <= lastBottom || (x >= 0 && (r.left() != x || r.width() != width)))
-						out << QStringLiteral("%1：「%2」沒有直式對齊").arg(when, b->text());
-					if (r.right() > rowScroll->viewport()->width())
-						out << QStringLiteral("%1：「%2」超出欄位").arg(when, b->text());
-					lastBottom = r.bottom();
-					x = r.left();
-					width = r.width();
+				QList<QPushButton *> cells = area->findChildren<QPushButton *>(QString::fromLatin1(name));
+				QList<QRect> at;
+				for (QPushButton *b : cells) {
+					const QRect r(b->mapTo(area->widget(), QPoint(0, 0)), b->size());
+					const int i = (int)at.size();
+					const bool left = i % cols == 0;
+					const bool ok = i == 0 || (left ? r.top() > at[i - 1].bottom() && r.left() == at[0].left()
+									: r.top() == at[i - 1].top() && r.left() > at[i - 1].right());
+					if (!ok || std::abs(r.width() - (at.isEmpty() ? r.width() : at[0].width())) > 2) // 寬度除不盡時兩欄差 1 像素
+						out << QStringLiteral("%1：第 %2 個按鍵位置不對").arg(when).arg(i + 1);
+					if (r.right() > area->viewport()->width())
+						out << QStringLiteral("%1：第 %2 個按鍵超出欄位").arg(when).arg(i + 1);
+					at << r;
 				}
-				for (int i = 1; i < sceneList->count(); i++) {
-					const QRect p = sceneList->visualItemRect(sceneList->item(i - 1)), r = sceneList->visualItemRect(sceneList->item(i));
-					if (r.top() <= p.bottom() || r.left() != p.left())
-						out << QStringLiteral("%1：場景「%2」沒有直式排列").arg(when, sceneList->item(i)->text());
-				}
-				for (QPushButton *b : rs->findChildren<QPushButton *>())
-					if (b->text().startsWith(QStringLiteral("＋")) &&
-					    !b->parentWidget()->rect().contains(b->geometry()))
-						out << QStringLiteral("%1：「%2」超出區塊").arg(when, b->text());
+				if (cells.isEmpty())
+					out << QStringLiteral("%1：沒有按鍵").arg(when);
 				return out;
 			};
+			auto setView = [&](bool grid) {
+				for (QPushButton *b : window->findChildren<QPushButton *>(QStringLiteral("viewBtn")))
+					if (b->property("grid").toBool() == grid)
+						b->click();
+				pump(300);
+			};
 			QStringList bad;
-			if (rs && rowScroll && bs && sceneList && rs->count() == 2) {
-				bad += problems(QStringLiteral("一般寬度"));
-				const QList<int> before = bs->sizes(), rowsBefore = rs->sizes();
-				bs->setSizes({10, 4000});
-				pump(300);
-				rs->setSizes({4000, 10}); // 來源欄最窄
-				pump(300);
-				window->grab().toImage().save(QDir(shotsDir).filePath(QStringLiteral("ui-rows-narrow.png")));
-				bad += problems(QStringLiteral("最窄"));
-				bs->setSizes(before);
-				rs->setSizes(rowsBefore);
-				pump(300);
+			if (rs && rowScroll && sceneScroll && bs && rs->count() == 2) {
+				for (const bool grid : {false, true}) {
+					setView(grid);
+					const int cols = grid ? 2 : 1;
+					auto both = [&](const QString &when) {
+						bad += order(sceneScroll, "sceneButton", cols, when + QStringLiteral("場景"));
+						bad += order(rowScroll, "busButton", cols, when + QStringLiteral("訊號源"));
+						bad += order(rowScroll, "ovlButton", cols, when + QStringLiteral("疊加"));
+					};
+					const QString view = grid ? QStringLiteral("表格／") : QStringLiteral("清單／");
+					both(view);
+					const QList<int> before = bs->sizes(), rowsBefore = rs->sizes();
+					bs->setSizes({10, 4000});
+					pump(300);
+					rs->setSizes({4000, 10}); // 來源欄最窄
+					pump(300);
+					both(view + QStringLiteral("最窄／"));
+					window->grab().toImage().save(QDir(shotsDir).filePath(
+						grid ? QStringLiteral("ui-grid-narrow.png") : QStringLiteral("ui-rows-narrow.png")));
+					bs->setSizes(before);
+					rs->setSizes(rowsBefore);
+					pump(300);
+					if (grid)
+						window->grab().toImage().save(QDir(shotsDir).filePath(QStringLiteral("ui-grid.png")));
+				}
+				const bool remembered = QSettings().value("ui/sceneGrid").toBool() && QSettings().value("ui/sourceGrid").toBool();
+				setView(false);
+				if (!remembered || QSettings().value("ui/sceneGrid").toBool() || QSettings().value("ui/sourceGrid").toBool())
+					bad << QStringLiteral("沒有記住選的排列方式");
 			} else {
 				bad << QStringLiteral("找不到場景或來源區塊");
 			}
-			rep.Check(QStringLiteral("場景、來源直式清單（一列一項，拉到最窄也完整）"), bad.isEmpty(), bad.join(u'、'));
+			rep.Check(QStringLiteral("場景、來源可選清單或表格（順序正確、拉到最窄也完整、會記住）"), bad.isEmpty(), bad.join(u'、'));
+
+			// 直播中、預覽中用外框和燈號表示，按鍵底色是使用者自己選的
+			{
+				QStringList wrong;
+				for (QPushButton *b : window->findChildren<QPushButton *>(QStringLiteral("sceneButton"))) {
+					const std::string uid = b->property("uid").toString().toStdString();
+					const QString want = engine.Program() && engine.Program()->uid == uid    ? QStringLiteral("pgm")
+							     : engine.Preview() && engine.Preview()->uid == uid ? QStringLiteral("pvw")
+														 : QString();
+					if (b->property("state").toString() != want)
+						wrong << QStringLiteral("場景狀態應該是「%1」").arg(want);
+				}
+				// 換一個明顯的底色，外框仍然是狀態的顏色、底色是選的顏色
+				RowButton probe(QStringLiteral("1"), QStringLiteral("測試"), false);
+				probe.resize(200, RowButton::kHeight);
+				probe.setColor(QColor(0x25, 0x63, 0xa8));
+				probe.setProperty("state", QStringLiteral("pgm"));
+				const QImage img = probe.grab().toImage();
+				const qreal d = img.devicePixelRatio();
+				const QColor edge = img.pixelColor((int)(100 * d), (int)(2 * d)), face = img.pixelColor((int)(150 * d), (int)(16 * d)),
+					     lamp = img.pixelColor((int)(18 * d), (int)(16 * d));
+				if (edge.red() < 180 || edge.blue() > 150)
+					wrong << QStringLiteral("直播中沒有紅外框（%1）").arg(edge.name());
+				if (lamp.red() < 180 || lamp.blue() > 180)
+					wrong << QStringLiteral("直播中沒有亮紅燈（%1）").arg(lamp.name());
+				if (face.blue() < 120 || face.red() > 90)
+					wrong << QStringLiteral("沒有保留自訂底色（%1）").arg(face.name());
+				rep.Check(QStringLiteral("直播紅框紅燈、預覽綠框綠燈，底色保留自訂顏色"), wrong.isEmpty(), wrong.join(u'、'));
+			}
+			scene->buttonColor = "#2563a8"; // 後面「專案重新開啟」會檢查顏色有沒有存進專案
 
 			// 「加入既有」同時列出其他場景的訊號源與疊加
 			clickScene(scene);
@@ -2152,6 +2202,11 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 			rep.Check(QStringLiteral("「加入既有」列出其他場景的疊加"), listed);
 			clickScene(dup);
 		}
+		// 每個視窗、分頁、選單：文字有沒有被切掉、元件有沒有互相蓋住或超出外框
+		rep.Section(QStringLiteral("介面版面"));
+		RunUiAudit(engine, window, shotsDir, [&rep](const QString &item, bool ok, const QString &detail) { rep.Check(item, ok, detail); });
+		rep.Section(QStringLiteral("介面"));
+		clickScene(dup);
 		// 影片：主視窗開著（預覽畫面持續在畫）時才測，跟實際使用一樣
 		rep.Section(QStringLiteral("影片播放"));
 		{
@@ -3104,6 +3159,8 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 		for (const auto &u : inUids)
 			engine.RemoveInput(u);
 		pump(300);
+		rep.Check(QStringLiteral("按鍵顏色有存進專案"), QString::fromStdString(saved).contains(QStringLiteral("\"button_color\":\"#2563a8\"")) ||
+									 QString::fromStdString(saved).contains(QStringLiteral("\"button_color\": \"#2563a8\"")));
 		rep.Check(QStringLiteral("清空專案"), engine.Inputs().empty() && engine.Overlays().empty());
 		engine.LoadProjectJson(saved);
 		pump(800);

@@ -1,4 +1,5 @@
 #include "PropertiesDialog.hpp"
+#include "ButtonStyle.hpp"
 
 #include <QCheckBox>
 #include <QColorDialog>
@@ -324,10 +325,7 @@ void PropertiesDialog::AddProperties(obs_properties_t *props, QFormLayout *form)
 			auto *btn = new QPushButton;
 			auto paint = [btn](const QColor &c) {
 				btn->setText(c.name(QColor::HexRgb).toUpper());
-				btn->setStyleSheet(QStringLiteral("background:%1;color:%2")
-							   .arg(c.name(QColor::HexRgb),
-								c.lightness() > 128 ? QStringLiteral("#000")
-										    : QStringLiteral("#fff")));
+				btn->setStyleSheet(SwatchStyle(c));
 			};
 			QColor c = FromAbgr(obs_data_get_int(settings_, name));
 			if (!alpha)

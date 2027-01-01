@@ -186,6 +186,7 @@ VideoEffectsDialog::VideoEffectsDialog(obs_source_t *source, const QString &name
 		connect(b, &QDoubleSpinBox::valueChanged, this, [this] { Apply(); });
 	connect(keyColor_, &QComboBox::currentIndexChanged, this, [this] { Apply(); });
 	connect(lutFile_, &QComboBox::currentIndexChanged, this, [this] { Apply(); });
+	setMinimumSize(420, 400);
 	resize(460, 640);
 }
 

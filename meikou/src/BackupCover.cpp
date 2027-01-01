@@ -1,4 +1,5 @@
 #include "BackupCover.hpp"
+#include "DialogFit.hpp"
 #include "Engine.hpp"
 #include "PhoneLink.hpp"
 
@@ -270,6 +271,7 @@ BackupDialog::BackupDialog(const BackupSettings &current, QWidget *parent) : QDi
 {
 	setWindowTitle(QStringLiteral("斷線備用影片"));
 	setMinimumWidth(560);
+	new DialogFit(this);
 	auto *root = new QVBoxLayout(this);
 	root->setSpacing(12);
 

@@ -733,6 +733,7 @@ Input *Engine::DuplicateScene(const std::string &uid)
 	Input *copy = CreateScene(src->name + " 複本");
 	if (!copy)
 		return nullptr;
+	copy->buttonColor = src->buttonColor;
 	for (obs_sceneitem_t *item : SceneItems(src->wrap)) {
 		obs_source_t *s = obs_sceneitem_get_source(item);
 		if (OverlayBySource(s)) {
@@ -2613,6 +2614,8 @@ std::string Engine::SaveProjectJson() const
 		obs_data_set_string(d, "uid", in->uid.c_str());
 		obs_data_set_string(d, "name", in->name.c_str());
 		obs_data_set_string(d, "type", in->typeId.c_str());
+		if (!in->buttonColor.empty())
+			obs_data_set_string(d, "button_color", in->buttonColor.c_str());
 
 		// 圖層的位置與大小（單一訊號源只有一層；畫面組合有多層，由下到上）
 		if (in->wrap) {
@@ -2680,6 +2683,8 @@ std::string Engine::SaveProjectJson() const
 		obs_data_set_string(d, "uid", ov->uid.c_str());
 		obs_data_set_string(d, "name", ov->name.c_str());
 		obs_data_set_string(d, "kind", ov->kind.c_str());
+		if (!ov->buttonColor.empty())
+			obs_data_set_string(d, "button_color", ov->buttonColor.c_str());
 		obs_data_set_string(d, "text1", ov->text1.c_str());
 		obs_data_set_string(d, "text2", ov->text2.c_str());
 		obs_data_set_string(d, "file", ov->file.c_str());
@@ -2763,6 +2768,7 @@ void Engine::LoadProjectJson(const std::string &json)
 				Input *in = AddInput(obs_data_get_string(d, "type"), obs_data_get_string(d, "name"), st,
 						     obs_data_get_string(d, "uid"));
 				if (in) {
+					in->buttonColor = obs_data_get_string(d, "button_color");
 					obs_source_set_muted(in->source, obs_data_get_bool(d, "muted"));
 					if (obs_data_has_user_value(d, "volume"))
 						obs_source_set_volume(in->source, (float)obs_data_get_double(d, "volume"));
@@ -2824,6 +2830,8 @@ void Engine::LoadProjectJson(const std::string &json)
 		if (obs_data_has_user_value(d, "stroke_color"))
 			g.strokeColor = (uint32_t)obs_data_get_int(d, "stroke_color");
 		Overlay *ov = AddOverlay(g, obs_data_get_string(d, "name"), obs_data_get_string(d, "uid"));
+		if (ov)
+			ov->buttonColor = obs_data_get_string(d, "button_color");
 		// 第 1 版的內建圖卡是 1920×1080 的巢狀場景，舊的縮放比例不能沿用
 		const bool oldLayout = obs_data_get_int(root, "version") < 2 && g.kind != "image";
 		if (ov && !oldLayout && obs_data_has_user_value(d, "x")) {
@@ -2846,6 +2854,8 @@ void Engine::LoadProjectJson(const std::string &json)
 		if (obs_data_get_bool(d, "scene")) {
 			obs_data_array_t *layers = obs_data_get_array(d, "layers");
 			Input *sc = CreateScene(obs_data_get_string(d, "name"), obs_data_get_string(d, "uid"));
+			if (sc)
+				sc->buttonColor = obs_data_get_string(d, "button_color");
 			for (size_t k = 0; sc && layers && k < obs_data_array_count(layers); k++) {
 				obs_data_t *l = obs_data_array_item(layers, k);
 				const char *ovUid = obs_data_get_string(l, "overlay");
