@@ -1663,8 +1663,14 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 					obs_data_set_string(ch, "ndi_name", "NOBODY (none)");
 					obs_source_update(nin->source, ch);
 					obs_data_release(ch);
+					// 換來源由接收執行緒處理，忙碌的機器可能超過 1 秒；等到斷開，再確認沒有又連回舊來源
+					QElapsedTimer switchTimer;
+					switchTimer.start();
+					const bool left = waitFor([&] { return !NdiSourceConnected(nin->source); }, 5000);
+					const qint64 leftMs = switchTimer.elapsed();
 					pump(800);
-					rep.Check(QStringLiteral("NDI 訊號源換來源不當機"), !NdiSourceConnected(nin->source));
+					rep.Check(QStringLiteral("NDI 訊號源換來源不當機"), left && !NdiSourceConnected(nin->source),
+						  QStringLiteral("%1 毫秒後離開舊來源").arg(leftMs));
 					engine.RemoveInput(nin->uid);
 				}
 			}

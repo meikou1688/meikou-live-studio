@@ -152,12 +152,14 @@ void ReceiveLoop(NdiSrc *s)
 		}
 		if (changed) {
 			url = name.empty() ? std::string() : ndi::UrlFor(name);
+			// 先清掉狀態和畫面，再關舊連線：關閉連線可能要花一點時間，
+			// 這段時間不能還顯示「已連線」和舊來源的畫面
+			s->connected = false;
+			obs_source_output_video(s->source, nullptr);
 			if (recv) {
 				lib->recv_destroy(recv);
 				recv = nullptr;
 			}
-			s->connected = false;
-			obs_source_output_video(s->source, nullptr);
 			if (!name.empty()) {
 				NDIlib_recv_create_v3_t c;
 				c.source_to_connect_to.p_ndi_name = name.c_str();
