@@ -32,6 +32,7 @@ target_sources(
     src/AudioMixer.cpp
     src/AudioMixer.hpp
     src/MixButton.hpp
+    src/RowButton.hpp
     src/PropertiesDialog.cpp
     src/PropertiesDialog.hpp
     src/MainWindow.cpp

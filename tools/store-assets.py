@@ -22,6 +22,8 @@ def place(src, size, box, path, background=(0, 0, 0, 0)):
     canvas = Image.new("RGBA", size, background)
     canvas.alpha_composite(art, ((size[0] - art.width) // 2, (size[1] - art.height) // 2))
     canvas.save(path, optimize=True)
+    if path.stat().st_size >= 200_000:  # 微軟認證工具規定套件裡的圖示要小於 200 KB
+        canvas.quantize(256, method=Image.Quantize.FASTOCTREE).save(path, optimize=True)
 
 
 def main():
