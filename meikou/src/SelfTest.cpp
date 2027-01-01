@@ -3105,10 +3105,12 @@ int RunSelfTest(QApplication &app, const QString &configDir, const QString &repo
 				  QStringLiteral("設定 8 秒，實際 %1 秒").arg(took / 1000.0, 0, 'f', 1));
 
 			waitFor([&] { return !engine.Streaming(); }, 20000);
-			// 先等模擬的手機連回來（測試機很慢，最多 60 秒），再檢查畫面回來後 10 秒內自動切回
+			// 先等模擬的手機連回來，再檢查畫面回來後 10 秒內自動切回（要檢查的規則是這 10 秒，沒有放寬）。
+			// 模擬的手機和程式擠在同一台測試機：Mac 測試機沒有顯示卡，備用影片播放時每秒只畫得出 1.5 到 2 格，
+			// 第一個封包就要 26 秒，畫面回來要 39 到 60 秒（曾經在 60.01 秒才回來），所以最多等 180 秒。
 			QElapsedTimer backTimer;
 			backTimer.start();
-			const bool again = engine.StartStreaming(cfg, e) && waitFor(camPicture, 60000);
+			const bool again = engine.StartStreaming(cfg, e) && waitFor(camPicture, 180000);
 			const double pictureSec = backTimer.restart() / 1000.0;
 			const bool back = again && waitFor([&] { return !cover.Showing(); }, 10000);
 			rep.Check(QStringLiteral("手機連回來後自動切回直播"), back && engine.Program() == cam,
